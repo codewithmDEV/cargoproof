@@ -2,16 +2,25 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   AlertTriangle,
   BellRing,
+  Check,
   CheckCircle2,
+  Copy,
+  Download,
   Eye,
+  Image as ImageIcon,
   LogOut,
+  MessageSquare,
   Plus,
   RefreshCw,
   Search,
+  Send,
+  Smartphone,
   Trash2,
   Truck,
   UserPlus,
   X,
+  ZoomIn,
+  ZoomOut,
 } from 'lucide-react';
 import axios from 'axios';
 import api from '../api/axios';
@@ -51,6 +60,86 @@ function getStatusMeta(status) {
   }
 }
 
+function formatWhatsAppPhone(rawPhone) {
+  if (!rawPhone) return null;
+  const digits = rawPhone.replace(/\D/g, '');
+  if (!digits) return null;
+  if (digits.startsWith('0') && digits.length === 10) {
+    return `254${digits.slice(1)}`;
+  }
+  return digits;
+}
+
+function getDefaultClientTemplate(status) {
+  if (status === 'delivered') return 'arrived';
+  if (status === 'delayed' || status === 'issue') return 'delay';
+  return 'transit';
+}
+
+function buildClientMessageText(shipment, companyName, template) {
+  if (template === 'arrived') {
+    const deliveredNote = shipment.delivered_at
+      ? ` at ${formatShortDate(shipment.delivered_at)}`
+      : '';
+    return `Hello ${shipment.client_name}, good news from ${companyName}! Your shipment ${shipment.tracking_code} (${shipment.cargo_description}, ${shipment.expected_pieces} pcs) has arrived and been delivered to ${shipment.dropoff_address}${deliveredNote}. Thank you for shipping with us!`;
+  }
+
+  if (template === 'delay') {
+    const etaNote = shipment.revised_eta
+      ? ` Revised ETA: ${formatShortDate(shipment.revised_eta)}.`
+      : '';
+    const reasonNote = shipment.delay_reason ? ` Reason: ${shipment.delay_reason}.` : '';
+    const statusWord = shipment.status === 'issue' ? 'an issue' : 'a delay';
+    return `Hello ${shipment.client_name}, this is ${companyName} with an update on shipment ${shipment.tracking_code} (${shipment.cargo_description}). It is currently experiencing ${statusWord}.${reasonNote}${etaNote} We will keep you updated until delivery.`;
+  }
+
+  const statusLabel = getStatusMeta(shipment.status).label.toLowerCase();
+  const etaNote = shipment.scheduled_eta
+    ? ` Scheduled ETA: ${formatShortDate(shipment.scheduled_eta)}.`
+    : '';
+  return `Hello ${shipment.client_name}, this is ${companyName} with an update on shipment ${shipment.tracking_code} (${shipment.cargo_description}). Current status: ${statusLabel} on route to ${shipment.dropoff_address}.${etaNote}`;
+}
+
+function buildWhatsAppUrl(rawPhone, message) {
+  const intlPhone = formatWhatsAppPhone(rawPhone);
+  if (!intlPhone) return null;
+  return `https://wa.me/${intlPhone}?text=${encodeURIComponent(message)}`;
+}
+
+function buildSmsUrl(rawPhone, message) {
+  if (!rawPhone) return null;
+  const cleaned = rawPhone.replace(/\s+/g, '').trim();
+  if (!cleaned) return null;
+  return `sms:${cleaned}?body=${encodeURIComponent(message)}`;
+}
+
+function buildDriverJobWhatsAppUrl(driver, shipment, companyName) {
+  if (!driver?.phone) return null;
+  const etaPart = shipment.scheduled_eta
+    ? `\nETA: ${formatShortDate(shipment.scheduled_eta)}`
+    : '';
+  const clientPhonePart = shipment.client_phone ? ` (${shipment.client_phone})` : '';
+  const message = `Hi ${driver.full_name}, new ${companyName} job assigned:\nCode: ${shipment.tracking_code}\nClient: ${shipment.client_name}${clientPhonePart}\nPickup: ${shipment.pickup_address}\nDrop-off: ${shipment.dropoff_address}\nCargo: ${shipment.cargo_description} (${shipment.expected_pieces} pcs)${etaPart}\nPlease log in to update pickup & upload POD.`;
+  return buildWhatsAppUrl(driver.phone, message);
+}
+
+const ZOOM_STEPS = [1, 1.5, 2, 3];
+
+function getZoomImageClass(zoom) {
+  switch (zoom) {
+    case 1:
+      return 'max-h-[70vh] w-auto object-contain mx-auto';
+    case 1.5:
+      return 'w-[150%] max-w-none h-auto';
+    case 2:
+      return 'w-[200%] max-w-none h-auto';
+    case 3:
+      return 'w-[300%] max-w-none h-auto';
+    default:
+      return 'max-h-[70vh] w-auto object-contain mx-auto';
+  }
+}
+
 export default function AdminDashboard() {
   const { user, logout } = useAuth();
 
@@ -64,6 +153,7 @@ export default function AdminDashboard() {
   const [filterTab, setFilterTab] = useState('all');
   const [searchQuery, setSearchQuery] = useState('');
 
+  // Create shipment modal
   const [showCreateModal, setShowCreateModal] = useState(false);
   const [createForm, setCreateForm] = useState({
     client_name: '',
@@ -78,6 +168,7 @@ export default function AdminDashboard() {
   const [creating, setCreating] = useState(false);
   const [createError, setCreateError] = useState('');
 
+  // Add user/driver modal
   const [showDriverModal, setShowDriverModal] = useState(false);
   const [driverForm, setDriverForm] = useState({
     full_name: '',
@@ -90,15 +181,28 @@ export default function AdminDashboard() {
   const [creatingDriver, setCreatingDriver] = useState(false);
   const [driverError, setDriverError] = useState('');
 
+  // Inspect shipment drawer & POD lightbox
   const [selectedShipment, setSelectedShipment] = useState(null);
   const [detailLoading, setDetailLoading] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [deleting, setDeleting] = useState(false);
+  const [assigningId, setAssigningId] = useState(null);
+  const [zoomedProof, setZoomedProof] = useState(null);
+  const [zoomLevel, setZoomLevel] = useState(1);
+  const [downloadingProofId, setDownloadingProofId] = useState(null);
+  const [brokenImageIds, setBrokenImageIds] = useState({});
 
-  const loadData = useCallback(async (isRefresh = false) => {
-    if (isRefresh) setRefreshing(true);
-    else setLoading(true);
-    setError('');
+  // Notify Client modal
+  const [notifyShipment, setNotifyShipment] = useState(null);
+  const [notifyTemplate, setNotifyTemplate] = useState('delay');
+  const [notifyDraft, setNotifyDraft] = useState('');
+  const [copiedNotify, setCopiedNotify] = useState(false);
+  const [notifying, setNotifying] = useState(false);
+
+  const loadData = useCallback(async (mode = 'initial') => {
+    if (mode === 'refresh') setRefreshing(true);
+    else if (mode === 'initial') setLoading(true);
+    if (mode !== 'silent') setError('');
 
     try {
       const [shipRes, drvRes] = await Promise.allSettled([
@@ -107,11 +211,17 @@ export default function AdminDashboard() {
       ]);
 
       if (shipRes.status === 'fulfilled') {
-        setShipments(shipRes.value.data.shipments || []);
-      } else {
+        const nextShipments = shipRes.value.data.shipments || [];
+        setShipments(nextShipments);
+        setSelectedShipment((prev) => {
+          if (!prev) return null;
+          const updated = nextShipments.find((item) => item.id === prev.id);
+          return updated ? { ...prev, ...updated } : prev;
+        });
+      } else if (mode !== 'silent') {
         const err = shipRes.reason;
         if (axios.isAxiosError(err) && !err.response) {
-          setError('Cannot reach the backend server. Check that Flask is running.');
+          setError('Unable to reach the server. Please check your connection and try again.');
         } else {
           setError('Failed to load shipments.');
         }
@@ -121,13 +231,17 @@ export default function AdminDashboard() {
         setDrivers(drvRes.value.data.drivers || []);
       }
     } finally {
-      setLoading(false);
-      setRefreshing(false);
+      if (mode === 'initial') setLoading(false);
+      if (mode === 'refresh') setRefreshing(false);
     }
   }, []);
 
   useEffect(() => {
-    loadData(false);
+    loadData('initial');
+    const timer = window.setInterval(() => {
+      loadData('silent');
+    }, 20000);
+    return () => window.clearInterval(timer);
   }, [loadData]);
 
   const stats = useMemo(() => {
@@ -176,6 +290,8 @@ export default function AdminDashboard() {
 
   const handleAssignDriver = async (shipmentId, driverIdValue) => {
     if (!driverIdValue) return;
+    setAssigningId(shipmentId);
+    setError('');
     try {
       const res = await api.put(`/shipments/${shipmentId}/assign`, {
         driver_id: Number(driverIdValue),
@@ -183,12 +299,46 @@ export default function AdminDashboard() {
       setShipments((prev) =>
         prev.map((item) => (item.id === shipmentId ? res.data.shipment : item))
       );
+      if (selectedShipment?.id === shipmentId) {
+        setSelectedShipment((prev) => (prev ? { ...prev, ...res.data.shipment } : null));
+      }
     } catch (err) {
-      setError(err.response?.data?.error || 'Could not assign driver.');
+      if (axios.isAxiosError(err)) {
+        setError(err.response?.data?.error || 'Could not assign driver.');
+      }
+    } finally {
+      setAssigningId(null);
+    }
+  };
+
+  const openNotifyModal = (shipment, forcedTemplate) => {
+    const template = forcedTemplate || getDefaultClientTemplate(shipment.status);
+    setNotifyShipment(shipment);
+    setNotifyTemplate(template);
+    setNotifyDraft(buildClientMessageText(shipment, BRAND.companyName, template));
+    setCopiedNotify(false);
+  };
+
+  const handleSwitchNotifyTemplate = (template) => {
+    if (!notifyShipment) return;
+    setNotifyTemplate(template);
+    setNotifyDraft(buildClientMessageText(notifyShipment, BRAND.companyName, template));
+    setCopiedNotify(false);
+  };
+
+  const handleCopyNotify = async () => {
+    if (!notifyDraft) return;
+    try {
+      await navigator.clipboard.writeText(notifyDraft);
+      setCopiedNotify(true);
+      window.setTimeout(() => setCopiedNotify(false), 2000);
+    } catch {
+      // Clipboard blocked in some non-HTTPS contexts
     }
   };
 
   const handleNotifyClient = async (shipmentId) => {
+    setNotifying(true);
     try {
       const res = await api.post(`/shipments/${shipmentId}/notify-client`);
       setShipments((prev) =>
@@ -197,11 +347,45 @@ export default function AdminDashboard() {
       if (selectedShipment?.id === shipmentId) {
         setSelectedShipment((prev) => (prev ? { ...prev, ...res.data.shipment } : null));
       }
+      setNotifyShipment(null);
     } catch (err) {
-      setError(
-        err.response?.data?.error ||
-          'Could not mark client as notified. Check the /notify-client endpoint.'
-      );
+      if (axios.isAxiosError(err)) {
+        setError(
+          err.response?.data?.error ||
+            'Could not mark client as notified. Please try again.'
+        );
+      }
+    } finally {
+      setNotifying(false);
+    }
+  };
+
+  const handleDownloadProof = async (proof, trackingCode) => {
+    setDownloadingProofId(proof.id);
+    const filename = `${trackingCode || 'POD'}-${proof.proof_type}-${proof.id}.jpg`;
+    try {
+      const res = await fetch(proof.photo_url);
+      if (!res.ok) throw new Error('Failed to fetch proof image');
+      const blob = await res.blob();
+      const objectUrl = URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = objectUrl;
+      link.download = filename;
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      URL.revokeObjectURL(objectUrl);
+    } catch {
+      const link = document.createElement('a');
+      link.href = proof.photo_url.replace('/upload/', '/upload/fl_attachment/');
+      link.download = filename;
+      link.target = '_blank';
+      link.rel = 'noopener noreferrer';
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+    } finally {
+      setDownloadingProofId(null);
     }
   };
 
@@ -215,7 +399,7 @@ export default function AdminDashboard() {
         setSelectedShipment(res.data.shipment);
       }
     } catch {
-      // Keep basic summary open if detail endpoint is unavailable
+      // Keep basic shipment summary open if detail endpoint fails
     } finally {
       setDetailLoading(false);
     }
@@ -229,7 +413,9 @@ export default function AdminDashboard() {
       setSelectedShipment(null);
       setConfirmDelete(false);
     } catch (err) {
-      setError(err.response?.data?.error || 'Could not delete shipment.');
+      if (axios.isAxiosError(err)) {
+        setError(err.response?.data?.error || 'Could not delete shipment.');
+      }
     } finally {
       setDeleting(false);
     }
@@ -266,7 +452,11 @@ export default function AdminDashboard() {
         scheduled_eta: '',
       });
     } catch (err) {
-      setCreateError(err.response?.data?.error || 'Could not create shipment.');
+      if (axios.isAxiosError(err)) {
+        setCreateError(err.response?.data?.error || 'Could not create shipment.');
+      } else {
+        setCreateError('Could not create shipment.');
+      }
     } finally {
       setCreating(false);
     }
@@ -298,7 +488,11 @@ export default function AdminDashboard() {
         vehicle_info: '',
       });
     } catch (err) {
-      setDriverError(err.response?.data?.error || 'Could not register team member.');
+      if (axios.isAxiosError(err)) {
+        setDriverError(err.response?.data?.error || 'Could not register team member.');
+      } else {
+        setDriverError('Could not register team member.');
+      }
     } finally {
       setCreatingDriver(false);
     }
@@ -306,6 +500,7 @@ export default function AdminDashboard() {
 
   return (
     <div className="min-h-screen bg-slate-50 flex flex-col">
+      {/* Three-Zone Top Bar */}
       <header className="bg-white border-b border-slate-200 px-6 lg:px-10 h-16 flex items-center justify-between gap-8">
         <div className="flex items-center gap-2.5 shrink-0">
           <div className="w-8 h-8 rounded-lg bg-blue-700 text-white flex items-center justify-center">
@@ -320,7 +515,7 @@ export default function AdminDashboard() {
           <button
             type="button"
             onClick={() => setSection('shipments')}
-            className={`whitespace-nowrap shrink-0 py-1 cursor-pointer ${
+            className={`whitespace-nowrap shrink-0 py-1 transition-colors cursor-pointer ${
               section === 'shipments'
                 ? 'text-slate-900 underline underline-offset-8 decoration-2 decoration-blue-700'
                 : 'text-slate-600 hover:text-slate-900'
@@ -331,7 +526,7 @@ export default function AdminDashboard() {
           <button
             type="button"
             onClick={() => setSection('delays')}
-            className={`whitespace-nowrap shrink-0 py-1 cursor-pointer ${
+            className={`whitespace-nowrap shrink-0 py-1 transition-colors cursor-pointer ${
               section === 'delays'
                 ? 'text-slate-900 underline underline-offset-8 decoration-2 decoration-blue-700'
                 : 'text-slate-600 hover:text-slate-900'
@@ -342,7 +537,7 @@ export default function AdminDashboard() {
           <button
             type="button"
             onClick={() => setSection('drivers')}
-            className={`whitespace-nowrap shrink-0 py-1 cursor-pointer ${
+            className={`whitespace-nowrap shrink-0 py-1 transition-colors cursor-pointer ${
               section === 'drivers'
                 ? 'text-slate-900 underline underline-offset-8 decoration-2 decoration-blue-700'
                 : 'text-slate-600 hover:text-slate-900'
@@ -356,7 +551,7 @@ export default function AdminDashboard() {
           <button
             type="button"
             onClick={() => setShowCreateModal(true)}
-            className="h-9 px-4 rounded-lg bg-blue-700 hover:bg-blue-800 text-white text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
+            className="h-9 px-4 rounded-lg bg-blue-700 hover:bg-blue-800 text-white text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors cursor-pointer"
           >
             <Plus className="w-4 h-4" />
             <span>New Shipment</span>
@@ -374,6 +569,7 @@ export default function AdminDashboard() {
       </header>
 
       <main className="w-full max-w-7xl mx-auto px-6 lg:px-10 py-6 space-y-6 flex-1">
+        {/* Contextual Workspace Header */}
         <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
           <div>
             <p className="text-xs text-slate-500">
@@ -384,11 +580,12 @@ export default function AdminDashboard() {
                 ? 'Dispatch & Accountability'
                 : section === 'delays'
                 ? 'Delay & Issue Queue'
-                : 'Fleet Drivers'}
+                : 'Drivers & Partners'}
             </h1>
           </div>
 
           <div className="flex items-center gap-2">
+            {/* Mobile Section Switcher */}
             <div className="flex md:hidden items-center gap-1 p-1 bg-slate-200/70 rounded-lg">
               {['shipments', 'delays', 'drivers'].map((tabKey) => (
                 <button
@@ -406,7 +603,7 @@ export default function AdminDashboard() {
 
             <button
               type="button"
-              onClick={() => loadData(true)}
+              onClick={() => loadData('refresh')}
               disabled={refreshing}
               className="h-9 px-3 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-xs font-medium text-slate-700 inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
             >
@@ -416,6 +613,7 @@ export default function AdminDashboard() {
           </div>
         </div>
 
+        {/* 4-Column Flat KPI Strip */}
         <section className="grid grid-cols-2 lg:grid-cols-4 gap-4">
           <div className="bg-white border border-slate-200 rounded-xl p-4">
             <span className="text-xs text-slate-500">Active Shipments</span>
@@ -454,7 +652,7 @@ export default function AdminDashboard() {
             <span>{error}</span>
             <button
               type="button"
-              onClick={() => loadData(true)}
+              onClick={() => loadData('refresh')}
               className="px-3 py-1.5 rounded-lg bg-white border border-red-200 text-xs font-semibold hover:bg-red-100 whitespace-nowrap cursor-pointer"
             >
               Retry
@@ -468,7 +666,7 @@ export default function AdminDashboard() {
               <div>
                 <h2 className="text-base font-semibold text-slate-900">Registered Drivers</h2>
                 <p className="text-xs text-slate-500">
-                  Add drivers here so they can sign in by phone and receive assigned jobs.
+                  Add independent or partner drivers so they can sign in by phone and receive assigned jobs.
                 </p>
               </div>
               <button
@@ -482,12 +680,19 @@ export default function AdminDashboard() {
             </div>
 
             {drivers.length === 0 ? (
-              <div className="p-8 text-center text-sm text-slate-500">
-                No drivers loaded yet. Add a driver above or verify the{' '}
-                <code className="font-mono text-xs bg-slate-100 px-1.5 py-0.5 rounded">
-                  GET /api/auth/drivers
-                </code>{' '}
-                endpoint.
+              <div className="p-10 text-center">
+                <p className="text-sm font-semibold text-slate-900">No drivers registered yet</p>
+                <p className="text-xs text-slate-500 mt-1">
+                  Add a driver or partner courier so they can sign in and receive assigned deliveries.
+                </p>
+                <button
+                  type="button"
+                  onClick={() => setShowDriverModal(true)}
+                  className="mt-4 h-9 px-4 rounded-lg bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+                >
+                  <UserPlus className="w-3.5 h-3.5" />
+                  <span>Add Driver</span>
+                </button>
               </div>
             ) : (
               <div className="overflow-x-auto">
@@ -526,6 +731,7 @@ export default function AdminDashboard() {
           </section>
         ) : (
           <section className="bg-white border border-slate-200 rounded-xl overflow-hidden">
+            {/* Toolbar: Segmented Filter + Search */}
             <div className="p-4 border-b border-slate-200 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
               {section === 'shipments' ? (
                 <div className="flex flex-wrap items-center gap-1 p-1 bg-slate-100 rounded-lg self-start">
@@ -540,7 +746,7 @@ export default function AdminDashboard() {
                       key={key}
                       type="button"
                       onClick={() => setFilterTab(key)}
-                      className={`px-3 py-1.5 rounded-md text-xs font-medium whitespace-nowrap cursor-pointer ${
+                      className={`px-3 py-1.5 rounded-md text-xs font-medium whitespace-nowrap transition-colors cursor-pointer ${
                         filterTab === key
                           ? 'bg-white text-slate-900 shadow-xs'
                           : 'text-slate-600 hover:text-slate-900'
@@ -641,21 +847,45 @@ export default function AdminDashboard() {
                                 {s.driver_name || 'Unassigned'}
                               </span>
                             ) : drivers.length > 0 ? (
-                              <select
-                                aria-label={`Assign driver for ${s.tracking_code}`}
-                                value={s.driver_id ?? ''}
-                                onChange={(e) => handleAssignDriver(s.id, e.target.value)}
-                                className="h-8 rounded-md border border-slate-200 bg-white px-2 text-xs text-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-600"
-                              >
-                                <option value="">Unassigned</option>
-                                {drivers
-                                  .filter((d) => d.is_active)
-                                  .map((d) => (
-                                    <option key={d.id} value={d.id}>
-                                      {d.full_name}
-                                    </option>
-                                  ))}
-                              </select>
+                              <div className="inline-flex items-center gap-1.5">
+                                <select
+                                  aria-label={`Assign driver for ${s.tracking_code}`}
+                                  value={s.driver_id ?? ''}
+                                  disabled={assigningId === s.id}
+                                  onChange={(e) => handleAssignDriver(s.id, e.target.value)}
+                                  className="h-8 rounded-md border border-slate-200 bg-white px-2 text-xs text-slate-800 disabled:opacity-60 focus:outline-none focus:ring-2 focus:ring-blue-600"
+                                >
+                                  <option value="">Unassigned</option>
+                                  {drivers
+                                    .filter((d) => d.is_active)
+                                    .map((d) => (
+                                      <option key={d.id} value={d.id}>
+                                        {d.full_name}
+                                      </option>
+                                    ))}
+                                </select>
+                                {(() => {
+                                  const assignedDriver = drivers.find((d) => d.id === s.driver_id);
+                                  const driverWaUrl = buildDriverJobWhatsAppUrl(
+                                    assignedDriver,
+                                    s,
+                                    BRAND.companyName
+                                  );
+                                  if (!driverWaUrl) return null;
+                                  return (
+                                    <a
+                                      href={driverWaUrl}
+                                      target="_blank"
+                                      rel="noopener noreferrer"
+                                      title={`WhatsApp job details to ${assignedDriver?.full_name}`}
+                                      aria-label={`WhatsApp job details to ${assignedDriver?.full_name}`}
+                                      className="h-8 w-8 rounded-md border border-slate-200 bg-white hover:bg-emerald-50 hover:border-emerald-300 text-emerald-700 inline-flex items-center justify-center shrink-0"
+                                    >
+                                      <Send className="w-3.5 h-3.5" />
+                                    </a>
+                                  );
+                                })()}
+                              </div>
                             ) : (
                               <span className="text-xs text-slate-600">
                                 {s.driver_name || 'Unassigned'}
@@ -664,14 +894,32 @@ export default function AdminDashboard() {
                           </td>
                           <td className="py-3 px-4 text-right whitespace-nowrap">
                             <div className="inline-flex items-center gap-2">
-                              {needsClientCall && (
+                              {needsClientCall ? (
                                 <button
                                   type="button"
-                                  onClick={() => handleNotifyClient(s.id)}
+                                  onClick={() => openNotifyModal(s, 'delay')}
                                   className="h-8 px-2.5 rounded-md border border-amber-300 bg-amber-50 hover:bg-amber-100 text-amber-900 text-xs font-medium inline-flex items-center gap-1 cursor-pointer"
                                 >
                                   <BellRing className="w-3.5 h-3.5" />
                                   <span>Notify Client</span>
+                                </button>
+                              ) : s.status === 'delivered' ? (
+                                <button
+                                  type="button"
+                                  onClick={() => openNotifyModal(s, 'arrived')}
+                                  className="h-8 px-2.5 rounded-md border border-emerald-200 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 text-xs font-medium inline-flex items-center gap-1 cursor-pointer"
+                                >
+                                  <MessageSquare className="w-3.5 h-3.5" />
+                                  <span>Notify Arrival</span>
+                                </button>
+                              ) : (
+                                <button
+                                  type="button"
+                                  onClick={() => openNotifyModal(s)}
+                                  className="h-8 px-2.5 rounded-md border border-slate-200 bg-white hover:bg-emerald-50 hover:border-emerald-200 text-slate-700 hover:text-emerald-800 text-xs font-medium inline-flex items-center gap-1 cursor-pointer"
+                                >
+                                  <MessageSquare className="w-3.5 h-3.5" />
+                                  <span>Message Client</span>
                                 </button>
                               )}
                               <button
@@ -695,6 +943,7 @@ export default function AdminDashboard() {
         )}
       </main>
 
+      {/* Create Shipment Modal */}
       {showCreateModal && (
         <div className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-4">
           <div className="w-full max-w-lg bg-white rounded-2xl border border-slate-200 p-6 max-h-[90vh] overflow-y-auto">
@@ -835,6 +1084,7 @@ export default function AdminDashboard() {
         </div>
       )}
 
+      {/* Add Team Member Modal */}
       {showDriverModal && (
         <div className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-4">
           <div className="w-full max-w-md bg-white rounded-2xl border border-slate-200 p-6">
@@ -884,7 +1134,12 @@ export default function AdminDashboard() {
                   <label className="block text-xs font-medium text-slate-700 mb-1">Role</label>
                   <select
                     value={driverForm.role}
-                    onChange={(e) => setDriverForm({ ...driverForm, role: e.target.value })}
+                    onChange={(e) =>
+                      setDriverForm({
+                        ...driverForm,
+                        role: e.target.value,
+                      })
+                    }
                     className="w-full h-10 rounded-lg border border-slate-300 px-2.5 text-sm bg-white"
                   >
                     <option value="driver">Driver</option>
@@ -895,12 +1150,12 @@ export default function AdminDashboard() {
 
               <div>
                 <label className="block text-xs font-medium text-slate-700 mb-1">
-                  Vehicle info (optional)
+                  Vehicle / Plate or Partner (optional)
                 </label>
                 <input
                   value={driverForm.vehicle_info}
                   onChange={(e) => setDriverForm({ ...driverForm, vehicle_info: e.target.value })}
-                  placeholder="Isuzu NPR - KDA 123A"
+                  placeholder="Plate / Truck or Partner name"
                   className="w-full h-10 rounded-lg border border-slate-300 px-3 text-sm"
                 />
               </div>
@@ -940,6 +1195,7 @@ export default function AdminDashboard() {
         </div>
       )}
 
+      {/* Inspect Shipment Audit Drawer */}
       {selectedShipment && (
         <div className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-xs flex justify-end">
           <div className="w-full max-w-lg bg-white h-full border-l border-slate-200 p-6 overflow-y-auto space-y-6">
@@ -974,9 +1230,31 @@ export default function AdminDashboard() {
               </div>
               <div>
                 <span className="text-xs text-slate-500 block">Driver</span>
-                <span className="font-medium text-slate-900">
-                  {selectedShipment.driver_name || 'Unassigned'}
-                </span>
+                <div className="flex items-center gap-2 flex-wrap">
+                  <span className="font-medium text-slate-900">
+                    {selectedShipment.driver_name || 'Unassigned'}
+                  </span>
+                  {selectedShipment.status !== 'delivered' && (() => {
+                    const assignedDriver = drivers.find((d) => d.id === selectedShipment.driver_id);
+                    const driverWaUrl = buildDriverJobWhatsAppUrl(
+                      assignedDriver,
+                      selectedShipment,
+                      BRAND.companyName
+                    );
+                    if (!driverWaUrl) return null;
+                    return (
+                      <a
+                        href={driverWaUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="text-xs font-medium text-emerald-700 hover:underline inline-flex items-center gap-1"
+                      >
+                        <Send className="w-3 h-3" />
+                        <span>Send Job</span>
+                      </a>
+                    );
+                  })()}
+                </div>
               </div>
               <div>
                 <span className="text-xs text-slate-500 block">Scheduled ETA</span>
@@ -986,11 +1264,31 @@ export default function AdminDashboard() {
               </div>
               <div>
                 <span className="text-xs text-slate-500 block">Client Notification</span>
-                <span className="text-xs font-medium text-slate-800">
-                  {selectedShipment.client_notified_at
-                    ? `Notified ${formatShortDate(selectedShipment.client_notified_at)}`
-                    : 'Not notified'}
-                </span>
+                <div className="flex items-center gap-2 flex-wrap">
+                  <span className="text-xs font-medium text-slate-800">
+                    {selectedShipment.client_notified_at
+                      ? `Notified ${formatShortDate(selectedShipment.client_notified_at)}`
+                      : 'Not notified'}
+                  </span>
+                  {!(
+                    (selectedShipment.status === 'delayed' ||
+                      selectedShipment.status === 'issue') &&
+                    !selectedShipment.client_notified_at
+                  ) && (
+                    <button
+                      type="button"
+                      onClick={() => openNotifyModal(selectedShipment)}
+                      className="text-xs font-medium text-emerald-700 hover:underline inline-flex items-center gap-1 cursor-pointer"
+                    >
+                      <MessageSquare className="w-3 h-3" />
+                      <span>
+                        {selectedShipment.status === 'delivered'
+                          ? 'Notify Arrival'
+                          : 'Message Client'}
+                      </span>
+                    </button>
+                  )}
+                </div>
               </div>
             </div>
 
@@ -1001,19 +1299,23 @@ export default function AdminDashboard() {
                     <AlertTriangle className="w-4 h-4 text-amber-700 shrink-0 mt-0.5" />
                     <div>
                       <p className="font-semibold">Client has not been notified of this delay</p>
-                      <p className="mt-0.5">{selectedShipment.delay_reason}</p>
+                      {selectedShipment.delay_reason && (
+                        <p className="mt-0.5">{selectedShipment.delay_reason}</p>
+                      )}
                     </div>
                   </div>
                   <button
                     type="button"
-                    onClick={() => handleNotifyClient(selectedShipment.id)}
-                    className="px-3 py-1.5 rounded-lg bg-amber-700 text-white text-xs font-semibold whitespace-nowrap cursor-pointer"
+                    onClick={() => openNotifyModal(selectedShipment, 'delay')}
+                    className="px-3 py-1.5 rounded-lg bg-amber-700 hover:bg-amber-800 text-white text-xs font-semibold whitespace-nowrap inline-flex items-center gap-1.5 cursor-pointer"
                   >
-                    Mark Notified
+                    <BellRing className="w-3.5 h-3.5" />
+                    <span>Notify Client</span>
                   </button>
                 </div>
               )}
 
+            {/* Proof of Delivery Photos */}
             <div>
               <h3 className="text-sm font-semibold text-slate-900 mb-3">Proof Photos</h3>
               {detailLoading ? (
@@ -1022,44 +1324,73 @@ export default function AdminDashboard() {
                 <p className="text-xs text-slate-500">No proof photos uploaded yet.</p>
               ) : (
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                  {selectedShipment.proofs.map((proof) => (
-                    <div
-                      key={proof.id}
-                      className="border border-slate-200 rounded-xl overflow-hidden bg-slate-50"
-                    >
-                      <img
-                        src={proof.photo_url}
-                        alt={`${proof.proof_type} proof`}
-                        referrerPolicy="no-referrer"
-                        className="w-full h-36 object-cover bg-slate-200"
-                      />
-                      <div className="p-2.5 text-xs space-y-0.5">
-                        <div className="flex items-center justify-between font-semibold text-slate-900 capitalize">
-                          <span>{proof.proof_type}</span>
-                          {proof.actual_pieces !== null && (
-                            <span className="font-mono tabular-nums">{proof.actual_pieces} pcs</span>
+                  {selectedShipment.proofs.map((proof) => {
+                    const isBroken = Boolean(brokenImageIds[proof.id]);
+                    return (
+                      <div
+                        key={proof.id}
+                        className="border border-slate-200 rounded-xl overflow-hidden bg-slate-50"
+                      >
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setZoomLevel(1);
+                            setZoomedProof(proof);
+                          }}
+                          className="relative group block w-full h-36 bg-slate-200 overflow-hidden cursor-pointer"
+                          aria-label={`Inspect ${proof.proof_type} proof photo`}
+                        >
+                          {isBroken ? (
+                            <div className="w-full h-full flex flex-col items-center justify-center gap-1 text-slate-500 bg-slate-100">
+                              <ImageIcon className="w-5 h-5" />
+                              <span className="text-[11px]">Photo unavailable</span>
+                            </div>
+                          ) : (
+                            <img
+                              src={proof.photo_url}
+                              alt={`${proof.proof_type} proof`}
+                              referrerPolicy="no-referrer"
+                              onError={() =>
+                                setBrokenImageIds((prev) => ({ ...prev, [proof.id]: true }))
+                              }
+                              className="w-full h-full object-cover transition-transform duration-200 group-hover:scale-105"
+                            />
                           )}
+                          <span className="absolute right-2 bottom-2 w-7 h-7 rounded-lg bg-slate-900/70 text-white flex items-center justify-center opacity-90 group-hover:opacity-100">
+                            <ZoomIn className="w-3.5 h-3.5" />
+                          </span>
+                        </button>
+                        <div className="p-2.5 text-xs space-y-1">
+                          <div className="flex items-center justify-between font-semibold text-slate-900 capitalize">
+                            <span>{proof.proof_type}</span>
+                            {proof.actual_pieces !== null && (
+                              <span className="font-mono tabular-nums">
+                                {proof.actual_pieces} pcs
+                              </span>
+                            )}
+                          </div>
+                          <p className="font-mono text-[11px] text-slate-500 tabular-nums">
+                            {formatShortDate(proof.created_at)}
+                          </p>
+                          {proof.recipient_name && (
+                            <p className="text-slate-600">Signed: {proof.recipient_name}</p>
+                          )}
+                          {proof.notes && <p className="text-slate-500">{proof.notes}</p>}
                         </div>
-                        {proof.recipient_name && (
-                          <p className="text-slate-600">Signed: {proof.recipient_name}</p>
-                        )}
-                        {proof.notes && <p className="text-slate-500">{proof.notes}</p>}
                       </div>
-                    </div>
-                  ))}
+                    );
+                  })}
                 </div>
               )}
             </div>
 
+            {/* Accountability Audit Timeline */}
             <div>
               <h3 className="text-sm font-semibold text-slate-900 mb-3">Audit Timeline</h3>
               {detailLoading ? (
                 <div className="h-24 bg-slate-100 rounded-xl animate-pulse" />
               ) : !selectedShipment.events || selectedShipment.events.length === 0 ? (
-                <p className="text-xs text-slate-500">
-                  Timeline details load when the <code className="font-mono">GET /shipments/:id</code>{' '}
-                  endpoint is connected.
-                </p>
+                <p className="text-xs text-slate-500">No timeline events recorded yet.</p>
               ) : (
                 <ul className="divide-y divide-slate-100 border border-slate-200 rounded-xl">
                   {selectedShipment.events.map((ev) => (
@@ -1118,6 +1449,278 @@ export default function AdminDashboard() {
                     </div>
                   </div>
                 )}
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* Notify Client Pre-Message Modal (WhatsApp / SMS / Copy + Mark Notified) */}
+      {notifyShipment && (() => {
+        const waUrl = buildWhatsAppUrl(notifyShipment.client_phone, notifyDraft);
+        const smsUrl = buildSmsUrl(notifyShipment.client_phone, notifyDraft);
+        return (
+          <div
+            onClick={() => setNotifyShipment(null)}
+            className="fixed inset-0 z-[60] bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-4"
+          >
+            <div
+              onClick={(e) => e.stopPropagation()}
+              className="w-full max-w-lg bg-white rounded-2xl border border-slate-200 p-6 space-y-4"
+            >
+              <div className="flex items-start justify-between gap-4">
+                <div>
+                  <span
+                    className={`font-mono text-xs font-semibold ${
+                      notifyTemplate === 'arrived'
+                        ? 'text-emerald-700'
+                        : notifyTemplate === 'delay'
+                        ? 'text-amber-700'
+                        : 'text-blue-700'
+                    }`}
+                  >
+                    {notifyShipment.tracking_code}
+                  </span>
+                  <h2 className="text-lg font-bold text-slate-900 mt-0.5">
+                    Notify {notifyShipment.client_name}
+                  </h2>
+                  <p className="text-xs text-slate-500">
+                    {notifyShipment.client_phone
+                      ? `Phone: ${notifyShipment.client_phone}`
+                      : 'No client phone saved on this shipment — copy the message below.'}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setNotifyShipment(null)}
+                  aria-label="Close"
+                  className="w-9 h-9 rounded-lg flex items-center justify-center text-slate-500 hover:bg-slate-100 cursor-pointer"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+
+              <div>
+                <span className="block text-xs font-medium text-slate-700 mb-1.5">
+                  Message template
+                </span>
+                <div className="inline-flex flex-wrap items-center gap-1 p-1 bg-slate-100 rounded-lg">
+                  {[
+                    ['arrived', 'Cargo Arrived'],
+                    ['delay', 'Delay Notice'],
+                    ['transit', 'In Transit Update'],
+                  ].map(([key, label]) => (
+                    <button
+                      key={key}
+                      type="button"
+                      onClick={() => handleSwitchNotifyTemplate(key)}
+                      className={`px-3 py-1.5 rounded-md text-xs font-medium transition-colors cursor-pointer ${
+                        notifyTemplate === key
+                          ? 'bg-white text-slate-900 shadow-xs'
+                          : 'text-slate-600 hover:text-slate-900'
+                      }`}
+                    >
+                      {label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div>
+                <label
+                  htmlFor="notify-draft"
+                  className="block text-xs font-medium text-slate-700 mb-1.5"
+                >
+                  Message preview (editable before sending)
+                </label>
+                <textarea
+                  id="notify-draft"
+                  rows={4}
+                  value={notifyDraft}
+                  onChange={(e) => setNotifyDraft(e.target.value)}
+                  className="w-full rounded-xl border border-slate-300 px-3 py-2.5 text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-600"
+                />
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2">
+                {waUrl && (
+                  <a
+                    href={waUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="h-9 px-3.5 rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap"
+                  >
+                    <MessageSquare className="w-3.5 h-3.5" />
+                    <span>Send via WhatsApp</span>
+                  </a>
+                )}
+                {smsUrl && (
+                  <a
+                    href={smsUrl}
+                    className="h-9 px-3.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-slate-800 text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap"
+                  >
+                    <Smartphone className="w-3.5 h-3.5" />
+                    <span>Send via SMS</span>
+                  </a>
+                )}
+                <button
+                  type="button"
+                  onClick={() => handleCopyNotify()}
+                  className="h-9 px-3.5 rounded-lg border border-slate-200 bg-slate-50 hover:bg-slate-100 text-slate-700 text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
+                >
+                  {copiedNotify ? (
+                    <>
+                      <Check className="w-3.5 h-3.5 text-emerald-700" />
+                      <span>Copied</span>
+                    </>
+                  ) : (
+                    <>
+                      <Copy className="w-3.5 h-3.5" />
+                      <span>Copy Message</span>
+                    </>
+                  )}
+                </button>
+              </div>
+
+              <div className="pt-3 border-t border-slate-200 flex items-center justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={() => setNotifyShipment(null)}
+                  className="h-9 px-4 rounded-lg border border-slate-200 text-xs font-medium text-slate-700 hover:bg-slate-50 cursor-pointer"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  disabled={notifying}
+                  onClick={() => handleNotifyClient(notifyShipment.id)}
+                  className={`h-9 px-4 rounded-lg disabled:opacity-60 text-white text-xs font-semibold cursor-pointer ${
+                    notifyTemplate === 'delay'
+                      ? 'bg-amber-700 hover:bg-amber-800'
+                      : 'bg-slate-900 hover:bg-slate-800'
+                  }`}
+                >
+                  {notifying ? 'Saving...' : 'Mark as Notified'}
+                </button>
+              </div>
+            </div>
+          </div>
+        );
+      })()}
+
+      {/* POD / Receipt Interactive Zoom & Download Lightbox */}
+      {zoomedProof && (
+        <div
+          onClick={() => setZoomedProof(null)}
+          className="fixed inset-0 z-[60] bg-slate-950/85 backdrop-blur-xs flex items-center justify-center p-4"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-4xl bg-white rounded-2xl overflow-hidden border border-slate-200"
+          >
+            <div className="px-5 py-3.5 border-b border-slate-200 flex flex-wrap items-center justify-between gap-3">
+              <div className="text-xs">
+                <span className="font-semibold text-slate-900 capitalize">
+                  {zoomedProof.proof_type} Proof
+                </span>
+                <span className="text-slate-400 mx-2">·</span>
+                <span className="font-mono text-slate-600 tabular-nums">
+                  {formatShortDate(zoomedProof.created_at)}
+                </span>
+                {zoomedProof.recipient_name && (
+                  <>
+                    <span className="text-slate-400 mx-2">·</span>
+                    <span className="text-slate-700">Signed: {zoomedProof.recipient_name}</span>
+                  </>
+                )}
+              </div>
+
+              <div className="flex items-center gap-1.5">
+                <div className="inline-flex items-center gap-0.5 p-0.5 bg-slate-100 rounded-lg">
+                  <button
+                    type="button"
+                    aria-label="Zoom out"
+                    disabled={zoomLevel === 1}
+                    onClick={() => {
+                      const idx = ZOOM_STEPS.indexOf(zoomLevel);
+                      if (idx > 0) setZoomLevel(ZOOM_STEPS[idx - 1]);
+                    }}
+                    className="w-7 h-7 rounded-md flex items-center justify-center text-slate-700 hover:bg-white disabled:opacity-40 cursor-pointer"
+                  >
+                    <ZoomOut className="w-3.5 h-3.5" />
+                  </button>
+                  {ZOOM_STEPS.map((level) => (
+                    <button
+                      key={level}
+                      type="button"
+                      onClick={() => setZoomLevel(level)}
+                      className={`px-2 h-7 rounded-md text-xs font-mono tabular-nums cursor-pointer ${
+                        zoomLevel === level
+                          ? 'bg-white text-slate-900 font-semibold shadow-xs'
+                          : 'text-slate-600 hover:text-slate-900'
+                      }`}
+                    >
+                      {level}x
+                    </button>
+                  ))}
+                  <button
+                    type="button"
+                    aria-label="Zoom in"
+                    disabled={zoomLevel === 3}
+                    onClick={() => {
+                      const idx = ZOOM_STEPS.indexOf(zoomLevel);
+                      if (idx < ZOOM_STEPS.length - 1) setZoomLevel(ZOOM_STEPS[idx + 1]);
+                    }}
+                    className="w-7 h-7 rounded-md flex items-center justify-center text-slate-700 hover:bg-white disabled:opacity-40 cursor-pointer"
+                  >
+                    <ZoomIn className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+
+                <button
+                  type="button"
+                  disabled={downloadingProofId === zoomedProof.id}
+                  onClick={() =>
+                    handleDownloadProof(zoomedProof, selectedShipment?.tracking_code)
+                  }
+                  className="h-8 px-3 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 disabled:opacity-60 text-xs font-semibold text-slate-800 inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
+                >
+                  <Download className="w-3.5 h-3.5" />
+                  <span>{downloadingProofId === zoomedProof.id ? 'Saving...' : 'Download'}</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => setZoomedProof(null)}
+                  aria-label="Close photo preview"
+                  className="w-8 h-8 rounded-lg flex items-center justify-center text-slate-500 hover:bg-slate-100 cursor-pointer"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+            </div>
+
+            <div className="bg-slate-950 overflow-auto max-h-[70vh] p-2">
+              <img
+                src={zoomedProof.photo_url}
+                alt={`${zoomedProof.proof_type} proof full view`}
+                referrerPolicy="no-referrer"
+                onClick={() => {
+                  const idx = ZOOM_STEPS.indexOf(zoomLevel);
+                  setZoomLevel(ZOOM_STEPS[(idx + 1) % ZOOM_STEPS.length]);
+                }}
+                className={`${getZoomImageClass(zoomLevel)} cursor-zoom-in select-none`}
+              />
+            </div>
+
+            {(zoomedProof.actual_pieces !== null || zoomedProof.notes) && (
+              <div className="px-5 py-3 bg-slate-50 border-t border-slate-200 text-xs text-slate-700 flex flex-wrap items-center gap-4">
+                {zoomedProof.actual_pieces !== null && (
+                  <span className="font-mono tabular-nums font-medium">
+                    Pieces counted: {zoomedProof.actual_pieces}
+                  </span>
+                )}
+                {zoomedProof.notes && <span>Notes: {zoomedProof.notes}</span>}
               </div>
             )}
           </div>

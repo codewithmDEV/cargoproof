@@ -1,3 +1,4 @@
+from datetime import timedelta
 import os
 from dotenv import load_dotenv
 
@@ -22,6 +23,7 @@ class Config:
         "pool_recycle": 300,
     }
     JWT_SECRET_KEY = os.environ.get("JWT_SECRET_KEY", "dev-jwt-secret")
+    JWT_ACCESS_TOKEN_EXPIRES = timedelta(hours=12)
     TRACKING_PREFIX = os.environ.get("TRACKING_PREFIX", "BL")
 
 

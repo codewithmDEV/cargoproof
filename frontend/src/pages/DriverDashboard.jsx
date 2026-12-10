@@ -5,13 +5,17 @@ import {
   Camera,
   CheckCircle2,
   Clock,
+  Image as ImageIcon,
   LogOut,
   MapPin,
   Package,
   Phone,
   RefreshCw,
+  Trash2,
   Truck,
   X,
+  ZoomIn,
+  ZoomOut,
 } from 'lucide-react';
 import axios from 'axios';
 import api from '../api/axios';
@@ -54,17 +58,18 @@ function getStatusDisplay(status) {
     case 'delivered':
       return { label: 'Delivered', colorClass: 'text-emerald-700' };
     default:
-      return { label: status, colorClass: 'text-slate-600' };
+      return { label: status || 'Pending', colorClass: 'text-slate-600' };
   }
 }
 
-async function compressImage(file, maxDim = 1280, quality = 0.75) {
+async function compressImage(file, maxDim = 1280, quality = 0.78) {
   if (!file.type.startsWith('image/')) return file;
+  let bitmap = null;
   try {
-    const bitmap = await createImageBitmap(file);
+    bitmap = await createImageBitmap(file);
     const scale = Math.min(1, maxDim / Math.max(bitmap.width, bitmap.height));
-    const width = Math.round(bitmap.width * scale);
-    const height = Math.round(bitmap.height * scale);
+    const width = Math.max(1, Math.round(bitmap.width * scale));
+    const height = Math.max(1, Math.round(bitmap.height * scale));
 
     const canvas = document.createElement('canvas');
     canvas.width = width;
@@ -80,6 +85,28 @@ async function compressImage(file, maxDim = 1280, quality = 0.75) {
     return new File([blob], file.name.replace(/\.[^.]+$/, '.jpg'), { type: 'image/jpeg' });
   } catch {
     return file;
+  } finally {
+    bitmap?.close();
+  }
+}
+
+function formatFileSize(bytes) {
+  if (bytes < 1024 * 1024) return `${Math.max(1, Math.round(bytes / 1024))} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
+
+const PREVIEW_ZOOM_STEPS = [1, 2, 3];
+
+function getPreviewZoomClass(zoom) {
+  switch (zoom) {
+    case 1:
+      return 'max-h-[75vh] w-auto object-contain mx-auto';
+    case 2:
+      return 'w-[200%] max-w-none h-auto';
+    case 3:
+      return 'w-[300%] max-w-none h-auto';
+    default:
+      return 'max-h-[75vh] w-auto object-contain mx-auto';
   }
 }
 
@@ -92,6 +119,7 @@ export default function DriverDashboard() {
   const [tab, setTab] = useState('active');
   const [busyId, setBusyId] = useState(null);
 
+  // Delay / Issue sheet state
   const [issueShipment, setIssueShipment] = useState(null);
   const [issueStatus, setIssueStatus] = useState('delayed');
   const [issueNote, setIssueNote] = useState('');
@@ -99,6 +127,7 @@ export default function DriverDashboard() {
   const [issueSubmitting, setIssueSubmitting] = useState(false);
   const [issueError, setIssueError] = useState('');
 
+  // Proof upload sheet state
   const [proofShipment, setProofShipment] = useState(null);
   const [proofType, setProofType] = useState('delivery');
   const [proofFile, setProofFile] = useState(null);
@@ -107,29 +136,48 @@ export default function DriverDashboard() {
   const [proofNotes, setProofNotes] = useState('');
   const [proofSubmitting, setProofSubmitting] = useState(false);
   const [proofError, setProofError] = useState('');
+  const [zoomPreviewOpen, setZoomPreviewOpen] = useState(false);
+  const [previewZoom, setPreviewZoom] = useState(1);
 
-  const fetchShipments = useCallback(async (isRefresh = false) => {
-    if (isRefresh) setRefreshing(true);
-    else setLoading(true);
-    setError('');
+  const proofPreviewUrl = useMemo(() => {
+    if (!proofFile) return null;
+    return URL.createObjectURL(proofFile);
+  }, [proofFile]);
+
+  useEffect(() => {
+    return () => {
+      if (proofPreviewUrl) URL.revokeObjectURL(proofPreviewUrl);
+    };
+  }, [proofPreviewUrl]);
+
+  const fetchShipments = useCallback(async (mode = 'initial') => {
+    if (mode === 'refresh') setRefreshing(true);
+    else if (mode === 'initial') setLoading(true);
+    if (mode !== 'silent') setError('');
 
     try {
       const res = await api.get('/shipments/');
       setShipments(res.data.shipments || []);
     } catch (err) {
-      if (axios.isAxiosError(err) && !err.response) {
-        setError('Unable to reach the server. Check your mobile data or backend connection.');
-      } else {
-        setError('Could not load assigned jobs.');
+      if (mode !== 'silent') {
+        if (axios.isAxiosError(err) && !err.response) {
+          setError('Unable to reach the server. Check your mobile data or connection.');
+        } else {
+          setError('Could not load assigned jobs.');
+        }
       }
     } finally {
-      setLoading(false);
-      setRefreshing(false);
+      if (mode === 'initial') setLoading(false);
+      if (mode === 'refresh') setRefreshing(false);
     }
   }, []);
 
   useEffect(() => {
-    fetchShipments(false);
+    void fetchShipments('initial');
+    const timer = window.setInterval(() => {
+      void fetchShipments('silent');
+    }, 20000);
+    return () => window.clearInterval(timer);
   }, [fetchShipments]);
 
   const activeJobs = useMemo(
@@ -153,7 +201,11 @@ export default function DriverDashboard() {
         prev.map((item) => (item.id === shipment.id ? res.data.shipment : item))
       );
     } catch (err) {
-      setError(err.response?.data?.error || 'Failed to update job status.');
+      if (axios.isAxiosError(err)) {
+        setError(err.response?.data?.error || 'Failed to update job status.');
+      } else {
+        setError('Failed to update job status.');
+      }
     } finally {
       setBusyId(null);
     }
@@ -185,13 +237,20 @@ export default function DriverDashboard() {
       if (issueStatus === 'delayed' && revisedEta) {
         payload.revised_eta = new Date(revisedEta).toISOString();
       }
-      const res = await api.put(`/shipments/${issueShipment.id}/status`, payload);
+      const res = await api.put(
+        `/shipments/${issueShipment.id}/status`,
+        payload
+      );
       setShipments((prev) =>
         prev.map((item) => (item.id === issueShipment.id ? res.data.shipment : item))
       );
       setIssueShipment(null);
     } catch (err) {
-      setIssueError(err.response?.data?.error || 'Could not report issue.');
+      if (axios.isAxiosError(err)) {
+        setIssueError(err.response?.data?.error || 'Could not report issue.');
+      } else {
+        setIssueError('Could not report issue.');
+      }
     } finally {
       setIssueSubmitting(false);
     }
@@ -207,11 +266,21 @@ export default function DriverDashboard() {
     setProofError('');
   };
 
+  const handlePhotoPick = (file) => {
+    if (!file) return;
+    if (!file.type.startsWith('image/')) {
+      setProofError('Please choose a valid photo file (JPG, PNG, or HEIC).');
+      return;
+    }
+    setProofError('');
+    setProofFile(file);
+  };
+
   const handleProofSubmit = async (e) => {
     e.preventDefault();
     if (!proofShipment) return;
     if (!proofFile) {
-      setProofError('Take or select a photo to upload.');
+      setProofError('Take or choose a photo before submitting.');
       return;
     }
 
@@ -228,23 +297,28 @@ export default function DriverDashboard() {
 
       await api.post(`/shipments/${proofShipment.id}/proof`, formData);
 
+      // If uploading delivery proof while not yet marked delivered, transition status to delivered
       if (proofType === 'delivery' && proofShipment.status !== 'delivered') {
-        const res = await api.put(`/shipments/${proofShipment.id}/status`, {
-          status: 'delivered',
-          note: 'Delivered with photo proof',
-        });
+        const res = await api.put(
+          `/shipments/${proofShipment.id}/status`,
+          { status: 'delivered', note: 'Delivered with photo proof' }
+        );
         setShipments((prev) =>
           prev.map((item) => (item.id === proofShipment.id ? res.data.shipment : item))
         );
       } else {
-        await fetchShipments(true);
+        await fetchShipments('refresh');
       }
       setProofShipment(null);
     } catch (err) {
-      setProofError(
-        err.response?.data?.error ||
-          'Upload failed. Ensure the /proof endpoint is enabled on the server.'
-      );
+      if (axios.isAxiosError(err)) {
+        setProofError(
+          err.response?.data?.error ||
+            'Photo upload failed. Please check your connection and try again.'
+        );
+      } else {
+        setProofError('Photo upload failed. Please try again.');
+      }
     } finally {
       setProofSubmitting(false);
     }
@@ -252,6 +326,7 @@ export default function DriverDashboard() {
 
   return (
     <div className="min-h-screen bg-slate-50 flex flex-col">
+      {/* Compact Sticky App Bar */}
       <header className="sticky top-0 z-30 h-14 bg-white border-b border-slate-200 px-4 lg:px-8 flex items-center justify-between gap-4">
         <div className="flex items-center gap-2.5 min-w-0">
           <div className="w-8 h-8 rounded-lg bg-blue-700 text-white flex items-center justify-center shrink-0">
@@ -263,17 +338,17 @@ export default function DriverDashboard() {
         <div className="flex items-center gap-2 shrink-0">
           <button
             type="button"
-            onClick={() => fetchShipments(true)}
+            onClick={() => void fetchShipments('refresh')}
             disabled={refreshing}
             aria-label="Refresh jobs"
-            className="min-h-[40px] min-w-[40px] flex items-center justify-center rounded-lg border border-slate-200 text-slate-700 hover:bg-slate-100 cursor-pointer"
+            className="min-h-[40px] min-w-[40px] flex items-center justify-center rounded-lg border border-slate-200 text-slate-700 hover:bg-slate-100 transition-colors cursor-pointer"
           >
             <RefreshCw className={`w-4 h-4 ${refreshing ? 'animate-spin' : ''}`} />
           </button>
           <button
             type="button"
             onClick={logout}
-            className="min-h-[40px] px-3 flex items-center gap-1.5 rounded-lg border border-slate-200 text-xs font-medium text-slate-700 hover:bg-slate-100 whitespace-nowrap cursor-pointer"
+            className="min-h-[40px] px-3 flex items-center gap-1.5 rounded-lg border border-slate-200 text-xs font-medium text-slate-700 hover:bg-slate-100 transition-colors whitespace-nowrap cursor-pointer"
           >
             <LogOut className="w-3.5 h-3.5" />
             <span>Sign out</span>
@@ -282,6 +357,7 @@ export default function DriverDashboard() {
       </header>
 
       <main className="w-full max-w-5xl mx-auto px-4 py-5 lg:px-8 lg:py-8 flex-1">
+        {/* Driver Identity & Segmented Switch */}
         <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 mb-6">
           <div>
             <p className="text-xs text-slate-500">
@@ -297,7 +373,7 @@ export default function DriverDashboard() {
             <button
               type="button"
               onClick={() => setTab('active')}
-              className={`min-h-[40px] px-4 rounded-lg text-sm font-medium whitespace-nowrap cursor-pointer ${
+              className={`min-h-[40px] px-4 rounded-lg text-sm font-medium transition-colors whitespace-nowrap cursor-pointer ${
                 tab === 'active'
                   ? 'bg-white text-slate-900 shadow-sm'
                   : 'text-slate-600 hover:text-slate-900'
@@ -308,7 +384,7 @@ export default function DriverDashboard() {
             <button
               type="button"
               onClick={() => setTab('completed')}
-              className={`min-h-[40px] px-4 rounded-lg text-sm font-medium whitespace-nowrap cursor-pointer ${
+              className={`min-h-[40px] px-4 rounded-lg text-sm font-medium transition-colors whitespace-nowrap cursor-pointer ${
                 tab === 'completed'
                   ? 'bg-white text-slate-900 shadow-sm'
                   : 'text-slate-600 hover:text-slate-900'
@@ -324,7 +400,7 @@ export default function DriverDashboard() {
             <span>{error}</span>
             <button
               type="button"
-              onClick={() => fetchShipments(true)}
+              onClick={() => void fetchShipments('refresh')}
               className="px-3 py-1.5 rounded-lg bg-white border border-red-200 text-xs font-semibold text-red-700 hover:bg-red-100 whitespace-nowrap cursor-pointer"
             >
               Retry
@@ -369,6 +445,7 @@ export default function DriverDashboard() {
                   className="bg-white border border-slate-200 rounded-2xl p-5 flex flex-col justify-between gap-4"
                 >
                   <div>
+                    {/* Unboxed Metadata Row */}
                     <div className="flex items-center justify-between gap-2 text-xs">
                       <div className="flex items-center gap-2 text-slate-500 min-w-0 truncate">
                         <span className="font-mono font-semibold text-slate-900 tabular-nums">
@@ -382,6 +459,7 @@ export default function DriverDashboard() {
                       </span>
                     </div>
 
+                    {/* Client & Cargo Title */}
                     <div className="mt-2.5 flex items-start justify-between gap-3">
                       <div>
                         <h2 className="text-lg font-bold text-slate-900 leading-snug">
@@ -400,6 +478,7 @@ export default function DriverDashboard() {
                       )}
                     </div>
 
+                    {/* Route Information */}
                     <div className="mt-4 pt-3 border-t border-slate-100 space-y-2 text-sm">
                       <div className="flex items-start gap-2.5">
                         <MapPin className="w-4 h-4 text-slate-400 mt-0.5 shrink-0" />
@@ -434,14 +513,15 @@ export default function DriverDashboard() {
                     )}
                   </div>
 
+                  {/* Ergonomic Driver Action Zone */}
                   {shipment.status !== 'delivered' ? (
                     <div className="pt-2 space-y-2.5">
                       {(shipment.status === 'assigned' || shipment.status === 'pending') && (
                         <button
                           type="button"
                           disabled={isBusy}
-                          onClick={() => handleStatusStep(shipment, 'picked_up')}
-                          className="w-full h-12 rounded-xl bg-blue-700 hover:bg-blue-800 disabled:opacity-60 text-white text-sm font-semibold cursor-pointer"
+                          onClick={() => void handleStatusStep(shipment, 'picked_up')}
+                          className="w-full h-12 rounded-xl bg-blue-700 hover:bg-blue-800 disabled:opacity-60 text-white text-sm font-semibold transition-colors cursor-pointer"
                         >
                           {isBusy ? 'Updating...' : 'Confirm Pickup'}
                         </button>
@@ -451,8 +531,8 @@ export default function DriverDashboard() {
                         <button
                           type="button"
                           disabled={isBusy}
-                          onClick={() => handleStatusStep(shipment, 'in_transit')}
-                          className="w-full h-12 rounded-xl bg-blue-700 hover:bg-blue-800 disabled:opacity-60 text-white text-sm font-semibold cursor-pointer"
+                          onClick={() => void handleStatusStep(shipment, 'in_transit')}
+                          className="w-full h-12 rounded-xl bg-blue-700 hover:bg-blue-800 disabled:opacity-60 text-white text-sm font-semibold transition-colors cursor-pointer"
                         >
                           {isBusy ? 'Updating...' : 'Start Transit'}
                         </button>
@@ -465,7 +545,7 @@ export default function DriverDashboard() {
                           type="button"
                           disabled={isBusy}
                           onClick={() => openProofModal(shipment, 'delivery')}
-                          className="w-full h-12 rounded-xl bg-emerald-700 hover:bg-emerald-800 disabled:opacity-60 text-white text-sm font-semibold flex items-center justify-center gap-2 cursor-pointer"
+                          className="w-full h-12 rounded-xl bg-emerald-700 hover:bg-emerald-800 disabled:opacity-60 text-white text-sm font-semibold flex items-center justify-center gap-2 transition-colors cursor-pointer"
                         >
                           <CheckCircle2 className="w-4 h-4" />
                           <span>Upload POD &amp; Mark Delivered</span>
@@ -475,13 +555,18 @@ export default function DriverDashboard() {
                       <div className="grid grid-cols-2 gap-2.5">
                         <button
                           type="button"
+                          disabled={isBusy}
                           onClick={() =>
                             openProofModal(
                               shipment,
-                              shipment.status === 'assigned' ? 'pickup' : 'delivery'
+                              shipment.status === 'pending' || shipment.status === 'assigned'
+                                ? 'pickup'
+                                : shipment.status === 'issue' || shipment.status === 'delayed'
+                                ? 'issue'
+                                : 'delivery'
                             )
                           }
-                          className="min-h-[44px] px-3 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-slate-800 text-xs font-semibold flex items-center justify-center gap-1.5 cursor-pointer"
+                          className="min-h-[44px] px-3 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 disabled:opacity-60 text-slate-800 text-xs font-semibold flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
                         >
                           <Camera className="w-4 h-4 text-slate-600" />
                           <span>Add Photo</span>
@@ -489,8 +574,9 @@ export default function DriverDashboard() {
 
                         <button
                           type="button"
+                          disabled={isBusy}
                           onClick={() => openIssueModal(shipment)}
-                          className="min-h-[44px] px-3 rounded-xl border border-amber-200 bg-amber-50/70 hover:bg-amber-100/70 text-amber-900 text-xs font-semibold flex items-center justify-center gap-1.5 cursor-pointer"
+                          className="min-h-[44px] px-3 rounded-xl border border-amber-200 bg-amber-50/70 hover:bg-amber-100/70 disabled:opacity-60 text-amber-900 text-xs font-semibold flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
                         >
                           <AlertTriangle className="w-4 h-4 text-amber-700" />
                           <span>Report Delay</span>
@@ -515,6 +601,7 @@ export default function DriverDashboard() {
         )}
       </main>
 
+      {/* Delay / Issue Bottom Sheet */}
       {issueShipment && (
         <div className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4">
           <div className="w-full sm:max-w-md bg-white rounded-t-3xl sm:rounded-2xl p-5 sm:p-6 border border-slate-200">
@@ -545,7 +632,7 @@ export default function DriverDashboard() {
                 <button
                   type="button"
                   onClick={() => setIssueStatus('delayed')}
-                  className={`min-h-[40px] rounded-lg text-xs font-semibold cursor-pointer ${
+                  className={`min-h-[40px] rounded-lg text-xs font-semibold transition-colors cursor-pointer ${
                     issueStatus === 'delayed'
                       ? 'bg-white text-slate-900 shadow-sm'
                       : 'text-slate-600'
@@ -556,7 +643,7 @@ export default function DriverDashboard() {
                 <button
                   type="button"
                   onClick={() => setIssueStatus('issue')}
-                  className={`min-h-[40px] rounded-lg text-xs font-semibold cursor-pointer ${
+                  className={`min-h-[40px] rounded-lg text-xs font-semibold transition-colors cursor-pointer ${
                     issueStatus === 'issue'
                       ? 'bg-white text-red-700 shadow-sm'
                       : 'text-slate-600'
@@ -567,14 +654,16 @@ export default function DriverDashboard() {
               </div>
 
               <div>
-                <span className="block text-xs font-medium text-slate-700 mb-2">Quick reason</span>
+                <span className="block text-xs font-medium text-slate-700 mb-2">
+                  Quick reason
+                </span>
                 <div className="flex flex-wrap gap-2">
                   {DELAY_PRESETS.map((preset) => (
                     <button
                       key={preset}
                       type="button"
                       onClick={() => setIssueNote(preset)}
-                      className={`px-3 py-2 rounded-lg text-xs font-medium border cursor-pointer ${
+                      className={`px-3 py-2 rounded-lg text-xs font-medium border transition-colors cursor-pointer ${
                         issueNote === preset
                           ? 'bg-blue-50 border-blue-600 text-blue-800'
                           : 'bg-white border-slate-200 text-slate-700 hover:bg-slate-50'
@@ -619,7 +708,7 @@ export default function DriverDashboard() {
               <button
                 type="submit"
                 disabled={issueSubmitting}
-                className="w-full h-12 rounded-xl bg-amber-600 hover:bg-amber-700 disabled:opacity-60 text-white text-sm font-semibold cursor-pointer"
+                className="w-full h-12 rounded-xl bg-amber-600 hover:bg-amber-700 disabled:opacity-60 text-white text-sm font-semibold transition-colors cursor-pointer"
               >
                 {issueSubmitting ? 'Submitting...' : 'Send Update to Dispatch'}
               </button>
@@ -628,6 +717,7 @@ export default function DriverDashboard() {
         </div>
       )}
 
+      {/* Photo Proof Upload Bottom Sheet */}
       {proofShipment && (
         <div className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4">
           <div className="w-full sm:max-w-md bg-white rounded-t-3xl sm:rounded-2xl p-5 sm:p-6 border border-slate-200 max-h-[90vh] overflow-y-auto">
@@ -662,7 +752,7 @@ export default function DriverDashboard() {
                     key={type}
                     type="button"
                     onClick={() => setProofType(type)}
-                    className={`min-h-[40px] rounded-lg text-xs font-semibold capitalize cursor-pointer ${
+                    className={`min-h-[40px] rounded-lg text-xs font-semibold capitalize transition-colors cursor-pointer ${
                       proofType === type
                         ? 'bg-white text-slate-900 shadow-sm'
                         : 'text-slate-600'
@@ -673,26 +763,86 @@ export default function DriverDashboard() {
                 ))}
               </div>
 
-              <label
-                htmlFor="proof-photo"
-                className="flex flex-col items-center justify-center gap-2 border border-dashed border-slate-300 rounded-xl p-5 bg-slate-50 hover:bg-slate-100/70 cursor-pointer"
-              >
-                <Camera className="w-6 h-6 text-blue-700" />
-                <span className="text-sm font-medium text-slate-800 text-center">
-                  {proofFile ? proofFile.name : 'Tap to take photo or choose image'}
-                </span>
-                <span className="text-xs text-slate-500">
-                  JPG or PNG showing cargo &amp; condition
-                </span>
-                <input
-                  id="proof-photo"
-                  type="file"
-                  accept="image/*"
-                  capture="environment"
-                  onChange={(e) => setProofFile(e.target.files?.[0] || null)}
-                  className="sr-only"
-                />
-              </label>
+              <div className="space-y-2.5">
+                {proofFile && proofPreviewUrl ? (
+                  <div className="border border-slate-200 rounded-xl overflow-hidden bg-slate-50">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setPreviewZoom(1);
+                        setZoomPreviewOpen(true);
+                      }}
+                      className="relative group block w-full h-44 bg-slate-900 cursor-pointer"
+                      aria-label="Zoom into selected photo"
+                    >
+                      <img
+                        src={proofPreviewUrl}
+                        alt="Selected proof preview"
+                        className="w-full h-full object-contain"
+                      />
+                      <span className="absolute right-2 bottom-2 px-2 py-1 rounded-lg bg-slate-900/80 text-white text-[11px] font-medium inline-flex items-center gap-1">
+                        <ZoomIn className="w-3.5 h-3.5" />
+                        <span>Tap to zoom</span>
+                      </span>
+                    </button>
+                    <div className="px-3 py-2 flex items-center justify-between gap-3 text-xs">
+                      <div className="min-w-0">
+                        <p className="font-medium text-slate-900 truncate">{proofFile.name}</p>
+                        <p className="text-slate-500 font-mono tabular-nums">
+                          {formatFileSize(proofFile.size)} · Optimized on upload
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => setProofFile(null)}
+                        className="min-h-[36px] px-2.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-100 text-slate-700 font-medium inline-flex items-center gap-1 shrink-0 cursor-pointer"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                        <span>Remove</span>
+                      </button>
+                    </div>
+                  </div>
+                ) : null}
+
+                <div className="grid grid-cols-2 gap-2.5">
+                  <label
+                    htmlFor="proof-camera"
+                    className="min-h-[52px] flex items-center justify-center gap-2 rounded-xl border border-blue-200 bg-blue-50/70 hover:bg-blue-100/70 px-3 py-2.5 text-xs font-semibold text-blue-800 cursor-pointer transition-colors"
+                  >
+                    <Camera className="w-4 h-4 shrink-0" />
+                    <span>{proofFile ? 'Retake Photo' : 'Take Photo'}</span>
+                    <input
+                      id="proof-camera"
+                      type="file"
+                      accept="image/*"
+                      capture="environment"
+                      onChange={(e) => {
+                        handlePhotoPick(e.target.files?.[0] || null);
+                        e.target.value = '';
+                      }}
+                      className="sr-only"
+                    />
+                  </label>
+
+                  <label
+                    htmlFor="proof-gallery"
+                    className="min-h-[52px] flex items-center justify-center gap-2 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 px-3 py-2.5 text-xs font-semibold text-slate-800 cursor-pointer transition-colors"
+                  >
+                    <ImageIcon className="w-4 h-4 text-slate-600 shrink-0" />
+                    <span>{proofFile ? 'Replace File' : 'Choose Gallery'}</span>
+                    <input
+                      id="proof-gallery"
+                      type="file"
+                      accept="image/*"
+                      onChange={(e) => {
+                        handlePhotoPick(e.target.files?.[0] || null);
+                        e.target.value = '';
+                      }}
+                      className="sr-only"
+                    />
+                  </label>
+                </div>
+              </div>
 
               <div className="grid grid-cols-2 gap-3">
                 <div>
@@ -740,7 +890,7 @@ export default function DriverDashboard() {
               <button
                 type="submit"
                 disabled={proofSubmitting}
-                className="w-full h-12 rounded-xl bg-blue-700 hover:bg-blue-800 disabled:opacity-60 text-white text-sm font-semibold cursor-pointer"
+                className="w-full h-12 rounded-xl bg-blue-700 hover:bg-blue-800 disabled:opacity-60 text-white text-sm font-semibold transition-colors cursor-pointer"
               >
                 {proofSubmitting
                   ? 'Uploading photo...'
@@ -749,6 +899,79 @@ export default function DriverDashboard() {
                   : 'Upload Proof Photo'}
               </button>
             </form>
+          </div>
+        </div>
+      )}
+
+      {/* Pre-Upload Photo / Receipt Zoom Modal */}
+      {zoomPreviewOpen && proofPreviewUrl && (
+        <div
+          onClick={() => setZoomPreviewOpen(false)}
+          className="fixed inset-0 z-[60] bg-slate-950/90 flex flex-col"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="h-14 px-4 bg-white border-b border-slate-200 flex items-center justify-between gap-3 shrink-0"
+          >
+            <div className="inline-flex items-center gap-1 p-0.5 bg-slate-100 rounded-lg">
+              <button
+                type="button"
+                aria-label="Zoom out"
+                disabled={previewZoom === 1}
+                onClick={() => {
+                  const idx = PREVIEW_ZOOM_STEPS.indexOf(previewZoom);
+                  if (idx > 0) setPreviewZoom(PREVIEW_ZOOM_STEPS[idx - 1]);
+                }}
+                className="min-h-[36px] min-w-[36px] rounded-md flex items-center justify-center text-slate-700 hover:bg-white disabled:opacity-40 cursor-pointer"
+              >
+                <ZoomOut className="w-4 h-4" />
+              </button>
+              {PREVIEW_ZOOM_STEPS.map((level) => (
+                <button
+                  key={level}
+                  type="button"
+                  onClick={() => setPreviewZoom(level)}
+                  className={`px-2.5 min-h-[36px] rounded-md text-xs font-mono tabular-nums cursor-pointer ${
+                    previewZoom === level
+                      ? 'bg-white text-slate-900 font-semibold shadow-xs'
+                      : 'text-slate-600'
+                  }`}
+                >
+                  {level}x
+                </button>
+              ))}
+              <button
+                type="button"
+                aria-label="Zoom in"
+                disabled={previewZoom === 3}
+                onClick={() => {
+                  const idx = PREVIEW_ZOOM_STEPS.indexOf(previewZoom);
+                  if (idx < PREVIEW_ZOOM_STEPS.length - 1) {
+                    setPreviewZoom(PREVIEW_ZOOM_STEPS[idx + 1]);
+                  }
+                }}
+                className="min-h-[36px] min-w-[36px] rounded-md flex items-center justify-center text-slate-700 hover:bg-white disabled:opacity-40 cursor-pointer"
+              >
+                <ZoomIn className="w-4 h-4" />
+              </button>
+            </div>
+            <button
+              type="button"
+              onClick={() => setZoomPreviewOpen(false)}
+              className="min-h-[40px] px-3 rounded-lg bg-slate-900 text-white text-xs font-semibold cursor-pointer"
+            >
+              Done
+            </button>
+          </div>
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="flex-1 overflow-auto p-3 flex items-center justify-center"
+          >
+            <img
+              src={proofPreviewUrl}
+              alt="Zoomed photo check"
+              className={getPreviewZoomClass(previewZoom)}
+            />
           </div>
         </div>
       )}
