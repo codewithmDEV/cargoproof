@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Navigate, useNavigate } from 'react-router-dom';
+import { Navigate, useNavigate, useSearchParams } from 'react-router-dom';
 import { Eye, EyeOff, Lock, Phone, Truck } from 'lucide-react';
 import axios from 'axios';
 import { BRAND } from '../config/brand';
@@ -8,8 +8,9 @@ import { useAuth } from '../context/AuthContext';
 export default function Login() {
   const { user, loading, login } = useAuth();
   const navigate = useNavigate();
+  const [searchParams] = useSearchParams();
 
-  const [phone, setPhone] = useState('');
+  const [phone, setPhone] = useState(() => searchParams.get('phone') || '');
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [submitting, setSubmitting] = useState(false);
@@ -65,7 +66,7 @@ export default function Login() {
       <main className="w-full max-w-md mx-auto my-auto py-8">
         <div className="bg-white border border-slate-200 rounded-xl p-6 sm:p-8">
           <div className="mb-6">
-            <h1 className="text-2xl font-bold tracking-tight text-slate-900">
+            <h1 className="text-2xl font-bold tracking-tight text-slate-900 text-balance">
               Welcome to {BRAND.productName}
             </h1>
             <p className="mt-1.5 text-sm text-slate-600">
@@ -122,7 +123,7 @@ export default function Login() {
                   type="button"
                   onClick={() => setShowPassword((v) => !v)}
                   aria-label={showPassword ? 'Hide password' : 'Show password'}
-                  className="absolute right-1.5 top-1/2 -translate-y-1/2 w-9 h-9 flex items-center justify-center rounded-md text-slate-500 hover:text-slate-800 hover:bg-slate-100"
+                  className="absolute right-1.5 top-1/2 -translate-y-1/2 w-9 h-9 flex items-center justify-center rounded-md text-slate-500 hover:text-slate-800 hover:bg-slate-100 transition-colors"
                 >
                   {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
                 </button>

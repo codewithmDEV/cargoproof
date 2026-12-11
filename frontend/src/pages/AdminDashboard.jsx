@@ -8,6 +8,7 @@ import {
   Download,
   Eye,
   Image as ImageIcon,
+  KeyRound,
   LogOut,
   MessageSquare,
   Plus,
@@ -119,7 +120,18 @@ function buildDriverJobWhatsAppUrl(driver, shipment, companyName) {
     ? `\nETA: ${formatShortDate(shipment.scheduled_eta)}`
     : '';
   const clientPhonePart = shipment.client_phone ? ` (${shipment.client_phone})` : '';
-  const message = `Hi ${driver.full_name}, new ${companyName} job assigned:\nCode: ${shipment.tracking_code}\nClient: ${shipment.client_name}${clientPhonePart}\nPickup: ${shipment.pickup_address}\nDrop-off: ${shipment.dropoff_address}\nCargo: ${shipment.cargo_description} (${shipment.expected_pieces} pcs)${etaPart}\nPlease log in to update pickup & upload POD.`;
+  const appOrigin = (
+    import.meta.env.VITE_PUBLIC_APP_URL ||
+    (typeof window !== 'undefined' ? window.location.origin : '')
+  ).replace(/\/$/, '');
+  const cleanDriverPhone = driver.phone.replace(/[\s-]/g, '').trim();
+  const portalUrl = appOrigin
+    ? `${appOrigin}/login?phone=${encodeURIComponent(cleanDriverPhone)}`
+    : '';
+  const portalLine = portalUrl
+    ? `\n\nOpen Driver Portal (updates & POD upload):\n${portalUrl}`
+    : '\nPlease log in to update pickup & upload POD.';
+  const message = `Hi ${driver.full_name}, new ${companyName} job assigned:\nCode: ${shipment.tracking_code}\nClient: ${shipment.client_name}${clientPhonePart}\nPickup: ${shipment.pickup_address}\nDrop-off: ${shipment.dropoff_address}\nCargo: ${shipment.cargo_description} (${shipment.expected_pieces} pcs)${etaPart}${portalLine}`;
   return buildWhatsAppUrl(driver.phone, message);
 }
 
@@ -140,6 +152,8 @@ function getZoomImageClass(zoom) {
   }
 }
 
+const SHIPMENTS_PAGE_SIZE = 25;
+
 export default function AdminDashboard() {
   const { user, logout } = useAuth();
 
@@ -152,6 +166,7 @@ export default function AdminDashboard() {
 
   const [filterTab, setFilterTab] = useState('all');
   const [searchQuery, setSearchQuery] = useState('');
+  const [currentPage, setCurrentPage] = useState(1);
 
   // Create shipment modal
   const [showCreateModal, setShowCreateModal] = useState(false);
@@ -180,6 +195,11 @@ export default function AdminDashboard() {
   });
   const [creatingDriver, setCreatingDriver] = useState(false);
   const [driverError, setDriverError] = useState('');
+  const [resetTarget, setResetTarget] = useState(null);
+  const [resetPasswordValue, setResetPasswordValue] = useState('');
+  const [resetError, setResetError] = useState('');
+  const [resettingPassword, setResettingPassword] = useState(false);
+  const [togglingDriverId, setTogglingDriverId] = useState(null);
 
   // Inspect shipment drawer & POD lightbox
   const [selectedShipment, setSelectedShipment] = useState(null);
@@ -287,6 +307,17 @@ export default function AdminDashboard() {
       );
     });
   }, [shipments, section, filterTab, searchQuery]);
+
+  useEffect(() => {
+    setCurrentPage(1);
+  }, [section, filterTab, searchQuery]);
+
+  const totalPages = Math.max(1, Math.ceil(filteredShipments.length / SHIPMENTS_PAGE_SIZE));
+  const safePage = Math.min(currentPage, totalPages);
+  const paginatedShipments = useMemo(() => {
+    const start = (safePage - 1) * SHIPMENTS_PAGE_SIZE;
+    return filteredShipments.slice(start, start + SHIPMENTS_PAGE_SIZE);
+  }, [filteredShipments, safePage]);
 
   const handleAssignDriver = async (shipmentId, driverIdValue) => {
     if (!driverIdValue) return;
@@ -498,6 +529,49 @@ export default function AdminDashboard() {
     }
   };
 
+  const handleToggleDriverActive = async (drv) => {
+    setTogglingDriverId(drv.id);
+    setError('');
+    try {
+      const res = await api.put(`/auth/users/${drv.id}/toggle-active`);
+      setDrivers((prev) =>
+        prev.map((item) => (item.id === drv.id ? res.data.user : item))
+      );
+    } catch (err) {
+      if (axios.isAxiosError(err)) {
+        setError(err.response?.data?.error || 'Could not update driver status.');
+      }
+    } finally {
+      setTogglingDriverId(null);
+    }
+  };
+
+  const handleResetDriverPassword = async (e) => {
+    e.preventDefault();
+    if (!resetTarget) return;
+    if (resetPasswordValue.length < 6) {
+      setResetError('Password must be at least 6 characters.');
+      return;
+    }
+    setResetError('');
+    setResettingPassword(true);
+    try {
+      await api.put(`/auth/users/${resetTarget.id}/reset-password`, {
+        new_password: resetPasswordValue,
+      });
+      setResetTarget(null);
+      setResetPasswordValue('');
+    } catch (err) {
+      if (axios.isAxiosError(err)) {
+        setResetError(err.response?.data?.error || 'Could not reset password.');
+      } else {
+        setResetError('Could not reset password.');
+      }
+    } finally {
+      setResettingPassword(false);
+    }
+  };
+
   return (
     <div className="min-h-screen bg-slate-50 flex flex-col">
       {/* Three-Zone Top Bar */}
@@ -695,6 +769,7 @@ export default function AdminDashboard() {
                 </button>
               </div>
             ) : (
+              <>
               <div className="overflow-x-auto">
                 <table className="w-full text-left border-collapse text-sm">
                   <thead>
@@ -703,6 +778,9 @@ export default function AdminDashboard() {
                       <th className="py-3 px-4 font-medium">Phone</th>
                       <th className="py-3 px-4 font-medium">Vehicle</th>
                       <th className="py-3 px-4 font-medium">Status</th>
+                      {user?.role === 'admin' && (
+                        <th className="py-3 px-4 font-medium text-right">Actions</th>
+                      )}
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100">
@@ -722,11 +800,76 @@ export default function AdminDashboard() {
                             {drv.is_active ? 'Active' : 'Disabled'}
                           </span>
                         </td>
+                        {user?.role === 'admin' && (
+                          <td className="py-3 px-4 text-right whitespace-nowrap">
+                            <div className="inline-flex items-center gap-2">
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setResetTarget(drv);
+                                  setResetPasswordValue('');
+                                  setResetError('');
+                                }}
+                                className="h-8 px-2.5 rounded-md border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 text-xs font-medium inline-flex items-center gap-1 cursor-pointer"
+                              >
+                                <KeyRound className="w-3.5 h-3.5" />
+                                <span>Reset Password</span>
+                              </button>
+                              <button
+                                type="button"
+                                disabled={togglingDriverId === drv.id}
+                                onClick={() => handleToggleDriverActive(drv)}
+                                className={`h-8 px-2.5 rounded-md border text-xs font-medium cursor-pointer disabled:opacity-60 ${
+                                  drv.is_active
+                                    ? 'border-red-200 bg-white hover:bg-red-50 text-red-700'
+                                    : 'border-emerald-200 bg-emerald-50 hover:bg-emerald-100 text-emerald-800'
+                                }`}
+                              >
+                                {togglingDriverId === drv.id
+                                  ? 'Updating...'
+                                  : drv.is_active
+                                  ? 'Disable'
+                                  : 'Enable'}
+                              </button>
+                            </div>
+                          </td>
+                        )}
                       </tr>
                     ))}
                   </tbody>
                 </table>
               </div>
+              <div className="px-4 py-3 border-t border-slate-200 bg-slate-50/50 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs text-slate-600">
+                <span className="tabular-nums">
+                  Showing {(safePage - 1) * SHIPMENTS_PAGE_SIZE + 1}–
+                  {Math.min(safePage * SHIPMENTS_PAGE_SIZE, filteredShipments.length)} of{' '}
+                  {filteredShipments.length} shipments
+                </span>
+                {totalPages > 1 && (
+                  <div className="inline-flex items-center gap-2">
+                    <button
+                      type="button"
+                      disabled={safePage <= 1}
+                      onClick={() => setCurrentPage((prev) => Math.max(1, prev - 1))}
+                      className="h-8 px-3 rounded-md border border-slate-200 bg-white hover:bg-slate-50 disabled:opacity-50 text-slate-700 font-medium cursor-pointer"
+                    >
+                      Previous
+                    </button>
+                    <span className="font-mono tabular-nums text-slate-700">
+                      Page {safePage} of {totalPages}
+                    </span>
+                    <button
+                      type="button"
+                      disabled={safePage >= totalPages}
+                      onClick={() => setCurrentPage((prev) => Math.min(totalPages, prev + 1))}
+                      className="h-8 px-3 rounded-md border border-slate-200 bg-white hover:bg-slate-50 disabled:opacity-50 text-slate-700 font-medium cursor-pointer"
+                    >
+                      Next
+                    </button>
+                  </div>
+                )}
+              </div>
+              </>
             )}
           </section>
         ) : (
@@ -809,7 +952,7 @@ export default function AdminDashboard() {
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100">
-                    {filteredShipments.map((s) => {
+                    {paginatedShipments.map((s) => {
                       const statusMeta = getStatusMeta(s.status);
                       const needsClientCall =
                         (s.status === 'delayed' || s.status === 'issue') && !s.client_notified_at;
@@ -1188,6 +1331,74 @@ export default function AdminDashboard() {
                   className="h-10 px-5 rounded-lg bg-blue-700 hover:bg-blue-800 disabled:opacity-60 text-white text-xs font-semibold cursor-pointer"
                 >
                   {creatingDriver ? 'Saving...' : 'Create Account'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* Reset Driver Password Modal */}
+      {resetTarget && (
+        <div className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="w-full max-w-sm bg-white rounded-2xl border border-slate-200 p-6">
+            <div className="flex items-center justify-between mb-4">
+              <div>
+                <h2 className="text-lg font-bold text-slate-900">Reset Password</h2>
+                <p className="text-xs text-slate-500 mt-0.5">
+                  {resetTarget.full_name} ({resetTarget.phone})
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setResetTarget(null)}
+                aria-label="Close"
+                className="w-9 h-9 rounded-lg flex items-center justify-center text-slate-500 hover:bg-slate-100 cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            {resetError && (
+              <div className="mb-4 rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-700">
+                {resetError}
+              </div>
+            )}
+
+            <form onSubmit={handleResetDriverPassword} className="space-y-4">
+              <div>
+                <label
+                  htmlFor="reset-driver-password"
+                  className="block text-xs font-medium text-slate-700 mb-1"
+                >
+                  New password *
+                </label>
+                <input
+                  id="reset-driver-password"
+                  required
+                  minLength={6}
+                  type="password"
+                  value={resetPasswordValue}
+                  onChange={(e) => setResetPasswordValue(e.target.value)}
+                  placeholder="Minimum 6 characters"
+                  className="w-full h-10 rounded-lg border border-slate-300 px-3 text-sm"
+                />
+              </div>
+
+              <div className="flex items-center justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={() => setResetTarget(null)}
+                  className="h-9 px-4 rounded-lg border border-slate-200 text-xs font-medium text-slate-700 cursor-pointer"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={resettingPassword}
+                  className="h-9 px-4 rounded-lg bg-blue-700 hover:bg-blue-800 disabled:opacity-60 text-white text-xs font-semibold cursor-pointer"
+                >
+                  {resettingPassword ? 'Saving...' : 'Update Password'}
                 </button>
               </div>
             </form>
