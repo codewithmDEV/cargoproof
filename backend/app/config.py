@@ -25,6 +25,8 @@ class Config:
     JWT_SECRET_KEY = os.environ.get("JWT_SECRET_KEY", "dev-jwt-secret")
     JWT_ACCESS_TOKEN_EXPIRES = timedelta(hours=12)
     TRACKING_PREFIX = os.environ.get("TRACKING_PREFIX", "BL")
+    CORS_ORIGINS = os.environ.get("CORS_ORIGINS", "*")
+    MAX_CONTENT_LENGTH = 10 * 1024 * 1024
 
 
 class TestConfig:

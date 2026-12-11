@@ -13,7 +13,14 @@ def create_app(config_class=Config):
     migrate.init_app(app, db)
     jwt.init_app(app)
     bcrypt.init_app(app)
-    cors.init_app(app, resources={r"/api/*": {"origins": "*"}})
+
+    raw_origins = (app.config.get("CORS_ORIGINS") or "*").strip()
+    origins = (
+        "*"
+        if raw_origins == "*"
+        else [o.strip().rstrip("/") for o in raw_origins.split(",") if o.strip()]
+    )
+    cors.init_app(app, resources={r"/api/*": {"origins": origins}})
 
     # Register blueprints
     from app.routes.auth import auth_bp
@@ -21,6 +28,10 @@ def create_app(config_class=Config):
 
     app.register_blueprint(auth_bp, url_prefix="/api/auth")
     app.register_blueprint(shipments_bp, url_prefix="/api/shipments")
+
+    @app.errorhandler(413)
+    def handle_too_large(_err):
+        return {"error": "Uploaded image is too large (max 10 MB)."}, 413
 
     @app.route("/")
     def health_check():
