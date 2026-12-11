@@ -9,6 +9,7 @@ import {
   Eye,
   Image as ImageIcon,
   KeyRound,
+  Link2,
   LogOut,
   MessageSquare,
   Plus,
@@ -114,25 +115,34 @@ function buildSmsUrl(rawPhone, message) {
   return `sms:${cleaned}?body=${encodeURIComponent(message)}`;
 }
 
+function buildDriverPortalUrl(phone) {
+  const appOrigin = (
+    import.meta.env.VITE_PUBLIC_APP_URL ||
+    (typeof window !== 'undefined' ? window.location.origin : 'https://cargoproof-mocha.vercel.app')
+  ).replace(/\/$/, '');
+  const cleanPhone = phone.replace(/[\s-]/g, '').trim();
+  return appOrigin ? `${appOrigin}/login?phone=${encodeURIComponent(cleanPhone)}` : '';
+}
+
 function buildDriverJobWhatsAppUrl(driver, shipment, companyName) {
   if (!driver?.phone) return null;
   const etaPart = shipment.scheduled_eta
     ? `\nETA: ${formatShortDate(shipment.scheduled_eta)}`
     : '';
   const clientPhonePart = shipment.client_phone ? ` (${shipment.client_phone})` : '';
-  const appOrigin = (
-    import.meta.env.VITE_PUBLIC_APP_URL ||
-    (typeof window !== 'undefined' ? window.location.origin : '')
-  ).replace(/\/$/, '');
-  const cleanDriverPhone = driver.phone.replace(/[\s-]/g, '').trim();
-  const portalUrl = appOrigin
-    ? `${appOrigin}/login?phone=${encodeURIComponent(cleanDriverPhone)}`
-    : '';
+  const portalUrl = buildDriverPortalUrl(driver.phone);
   const portalLine = portalUrl
     ? `\n\nOpen Driver Portal (updates & POD upload):\n${portalUrl}`
     : '\nPlease log in to update pickup & upload POD.';
   const message = `Hi ${driver.full_name}, new ${companyName} job assigned:\nCode: ${shipment.tracking_code}\nClient: ${shipment.client_name}${clientPhonePart}\nPickup: ${shipment.pickup_address}\nDrop-off: ${shipment.dropoff_address}\nCargo: ${shipment.cargo_description} (${shipment.expected_pieces} pcs)${etaPart}${portalLine}`;
   return buildWhatsAppUrl(driver.phone, message);
+}
+
+function buildDriverCredentialsMessage(fullName, phone, password, companyName) {
+  const cleanPhone = phone.replace(/[\s-]/g, '').trim();
+  const portalUrl = buildDriverPortalUrl(phone);
+  const portalLine = portalUrl ? `\nPortal: ${portalUrl}` : '';
+  return `Hi ${fullName}, your ${companyName} driver login is ready:${portalLine}\nPhone: ${cleanPhone}\nPassword: ${password}\nPlease sign in once and save it on your phone.`;
 }
 
 const ZOOM_STEPS = [1, 1.5, 2, 3];
@@ -183,7 +193,7 @@ export default function AdminDashboard() {
   const [creating, setCreating] = useState(false);
   const [createError, setCreateError] = useState('');
 
-  // Add user/driver modal
+  // Add user/driver modal & driver controls
   const [showDriverModal, setShowDriverModal] = useState(false);
   const [driverForm, setDriverForm] = useState({
     full_name: '',
@@ -200,6 +210,9 @@ export default function AdminDashboard() {
   const [resetError, setResetError] = useState('');
   const [resettingPassword, setResettingPassword] = useState(false);
   const [togglingDriverId, setTogglingDriverId] = useState(null);
+  const [driverCredentials, setDriverCredentials] = useState(null);
+  const [copiedCredentials, setCopiedCredentials] = useState(false);
+  const [copiedLinkDriverId, setCopiedLinkDriverId] = useState(null);
 
   // Inspect shipment drawer & POD lightbox
   const [selectedShipment, setSelectedShipment] = useState(null);
@@ -506,10 +519,17 @@ export default function AdminDashboard() {
         role: driverForm.role,
         vehicle_info: driverForm.vehicle_info || null,
       });
+      const createdPassword = driverForm.password;
       if (res.data.user.role === 'driver') {
         setDrivers((prev) => [...prev, res.data.user]);
       }
       setShowDriverModal(false);
+      setDriverCredentials({
+        fullName: res.data.user.full_name,
+        phone: res.data.user.phone,
+        password: createdPassword,
+      });
+      setCopiedCredentials(false);
       setDriverForm({
         full_name: '',
         phone: '',
@@ -556,11 +576,19 @@ export default function AdminDashboard() {
     setResetError('');
     setResettingPassword(true);
     try {
-      await api.put(`/auth/users/${resetTarget.id}/reset-password`, {
-        new_password: resetPasswordValue,
+      const nextPassword = resetPasswordValue;
+      const targetUser = resetTarget;
+      await api.put(`/auth/users/${targetUser.id}/reset-password`, {
+        new_password: nextPassword,
       });
       setResetTarget(null);
       setResetPasswordValue('');
+      setDriverCredentials({
+        fullName: targetUser.full_name,
+        phone: targetUser.phone,
+        password: nextPassword,
+      });
+      setCopiedCredentials(false);
     } catch (err) {
       if (axios.isAxiosError(err)) {
         setResetError(err.response?.data?.error || 'Could not reset password.');
@@ -769,7 +797,6 @@ export default function AdminDashboard() {
                 </button>
               </div>
             ) : (
-              <>
               <div className="overflow-x-auto">
                 <table className="w-full text-left border-collapse text-sm">
                   <thead>
@@ -778,98 +805,112 @@ export default function AdminDashboard() {
                       <th className="py-3 px-4 font-medium">Phone</th>
                       <th className="py-3 px-4 font-medium">Vehicle</th>
                       <th className="py-3 px-4 font-medium">Status</th>
-                      {user?.role === 'admin' && (
-                        <th className="py-3 px-4 font-medium text-right">Actions</th>
-                      )}
+                      <th className="py-3 px-4 font-medium text-right">Actions</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100">
-                    {drivers.map((drv) => (
-                      <tr key={drv.id} className="hover:bg-slate-50/60">
-                        <td className="py-3 px-5 font-medium text-slate-900">{drv.full_name}</td>
-                        <td className="py-3 px-4 font-mono text-xs text-slate-600 tabular-nums">
-                          {drv.phone}
-                        </td>
-                        <td className="py-3 px-4 text-slate-600">{drv.vehicle_info || '—'}</td>
-                        <td className="py-3 px-4">
-                          <span
-                            className={`text-xs font-medium ${
-                              drv.is_active ? 'text-emerald-700' : 'text-slate-500'
-                            }`}
-                          >
-                            {drv.is_active ? 'Active' : 'Disabled'}
-                          </span>
-                        </td>
-                        {user?.role === 'admin' && (
+                    {drivers.map((drv) => {
+                      const portalUrl = buildDriverPortalUrl(drv.phone);
+                      const portalWaUrl = buildWhatsAppUrl(
+                        drv.phone,
+                        `Hi ${drv.full_name}, open your ${BRAND.companyName} driver portal here:\n${portalUrl}`
+                      );
+                      return (
+                        <tr key={drv.id} className="hover:bg-slate-50/60">
+                          <td className="py-3 px-5 font-medium text-slate-900">{drv.full_name}</td>
+                          <td className="py-3 px-4 font-mono text-xs text-slate-600 tabular-nums">
+                            {drv.phone}
+                          </td>
+                          <td className="py-3 px-4 text-slate-600">{drv.vehicle_info || '—'}</td>
+                          <td className="py-3 px-4">
+                            <span
+                              className={`text-xs font-medium ${
+                                drv.is_active ? 'text-emerald-700' : 'text-slate-500'
+                              }`}
+                            >
+                              {drv.is_active ? 'Active' : 'Disabled'}
+                            </span>
+                          </td>
                           <td className="py-3 px-4 text-right whitespace-nowrap">
                             <div className="inline-flex items-center gap-2">
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  setResetTarget(drv);
-                                  setResetPasswordValue('');
-                                  setResetError('');
-                                }}
-                                className="h-8 px-2.5 rounded-md border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 text-xs font-medium inline-flex items-center gap-1 cursor-pointer"
-                              >
-                                <KeyRound className="w-3.5 h-3.5" />
-                                <span>Reset Password</span>
-                              </button>
-                              <button
-                                type="button"
-                                disabled={togglingDriverId === drv.id}
-                                onClick={() => handleToggleDriverActive(drv)}
-                                className={`h-8 px-2.5 rounded-md border text-xs font-medium cursor-pointer disabled:opacity-60 ${
-                                  drv.is_active
-                                    ? 'border-red-200 bg-white hover:bg-red-50 text-red-700'
-                                    : 'border-emerald-200 bg-emerald-50 hover:bg-emerald-100 text-emerald-800'
-                                }`}
-                              >
-                                {togglingDriverId === drv.id
-                                  ? 'Updating...'
-                                  : drv.is_active
-                                  ? 'Disable'
-                                  : 'Enable'}
-                              </button>
+                              {portalUrl && (
+                                <button
+                                  type="button"
+                                  onClick={async () => {
+                                    try {
+                                      await navigator.clipboard.writeText(portalUrl);
+                                      setCopiedLinkDriverId(drv.id);
+                                      window.setTimeout(() => setCopiedLinkDriverId(null), 2000);
+                                    } catch {
+                                      // Clipboard blocked
+                                    }
+                                  }}
+                                  className="h-8 px-2.5 rounded-md border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 text-xs font-medium inline-flex items-center gap-1 cursor-pointer"
+                                >
+                                  {copiedLinkDriverId === drv.id ? (
+                                    <>
+                                      <Check className="w-3.5 h-3.5 text-emerald-700" />
+                                      <span>Copied</span>
+                                    </>
+                                  ) : (
+                                    <>
+                                      <Link2 className="w-3.5 h-3.5" />
+                                      <span>Copy Link</span>
+                                    </>
+                                  )}
+                                </button>
+                              )}
+                              {portalWaUrl && (
+                                <a
+                                  href={portalWaUrl}
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                  className="h-8 px-2.5 rounded-md border border-emerald-200 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 text-xs font-medium inline-flex items-center gap-1"
+                                >
+                                  <MessageSquare className="w-3.5 h-3.5" />
+                                  <span>Send Link</span>
+                                </a>
+                              )}
+                              {user?.role === 'admin' && (
+                                <>
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setResetTarget(drv);
+                                      setResetPasswordValue('');
+                                      setResetError('');
+                                    }}
+                                    className="h-8 px-2.5 rounded-md border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 text-xs font-medium inline-flex items-center gap-1 cursor-pointer"
+                                  >
+                                    <KeyRound className="w-3.5 h-3.5" />
+                                    <span>Reset Password</span>
+                                  </button>
+                                  <button
+                                    type="button"
+                                    disabled={togglingDriverId === drv.id}
+                                    onClick={() => handleToggleDriverActive(drv)}
+                                    className={`h-8 px-2.5 rounded-md border text-xs font-medium cursor-pointer disabled:opacity-60 ${
+                                      drv.is_active
+                                        ? 'border-red-200 bg-white hover:bg-red-50 text-red-700'
+                                        : 'border-emerald-200 bg-emerald-50 hover:bg-emerald-100 text-emerald-800'
+                                    }`}
+                                  >
+                                    {togglingDriverId === drv.id
+                                      ? 'Updating...'
+                                      : drv.is_active
+                                      ? 'Disable'
+                                      : 'Enable'}
+                                  </button>
+                                </>
+                              )}
                             </div>
                           </td>
-                        )}
-                      </tr>
-                    ))}
+                        </tr>
+                      );
+                    })}
                   </tbody>
                 </table>
               </div>
-              <div className="px-4 py-3 border-t border-slate-200 bg-slate-50/50 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs text-slate-600">
-                <span className="tabular-nums">
-                  Showing {(safePage - 1) * SHIPMENTS_PAGE_SIZE + 1}–
-                  {Math.min(safePage * SHIPMENTS_PAGE_SIZE, filteredShipments.length)} of{' '}
-                  {filteredShipments.length} shipments
-                </span>
-                {totalPages > 1 && (
-                  <div className="inline-flex items-center gap-2">
-                    <button
-                      type="button"
-                      disabled={safePage <= 1}
-                      onClick={() => setCurrentPage((prev) => Math.max(1, prev - 1))}
-                      className="h-8 px-3 rounded-md border border-slate-200 bg-white hover:bg-slate-50 disabled:opacity-50 text-slate-700 font-medium cursor-pointer"
-                    >
-                      Previous
-                    </button>
-                    <span className="font-mono tabular-nums text-slate-700">
-                      Page {safePage} of {totalPages}
-                    </span>
-                    <button
-                      type="button"
-                      disabled={safePage >= totalPages}
-                      onClick={() => setCurrentPage((prev) => Math.min(totalPages, prev + 1))}
-                      className="h-8 px-3 rounded-md border border-slate-200 bg-white hover:bg-slate-50 disabled:opacity-50 text-slate-700 font-medium cursor-pointer"
-                    >
-                      Next
-                    </button>
-                  </div>
-                )}
-              </div>
-              </>
             )}
           </section>
         ) : (
@@ -938,149 +979,181 @@ export default function AdminDashboard() {
                 </button>
               </div>
             ) : (
-              <div className="overflow-x-auto">
-                <table className="w-full text-left border-collapse text-sm">
-                  <thead>
-                    <tr className="border-b border-slate-200 bg-slate-50/70 text-xs text-slate-500">
-                      <th className="py-3 px-4 font-medium">Code</th>
-                      <th className="py-3 px-4 font-medium">Client &amp; Route</th>
-                      <th className="py-3 px-4 font-medium">Cargo</th>
-                      <th className="py-3 px-4 font-medium text-right">Pieces</th>
-                      <th className="py-3 px-4 font-medium">Status</th>
-                      <th className="py-3 px-4 font-medium">Assigned Driver</th>
-                      <th className="py-3 px-4 font-medium text-right">Actions</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-slate-100">
-                    {paginatedShipments.map((s) => {
-                      const statusMeta = getStatusMeta(s.status);
-                      const needsClientCall =
-                        (s.status === 'delayed' || s.status === 'issue') && !s.client_notified_at;
+              <>
+                <div className="overflow-x-auto">
+                  <table className="w-full text-left border-collapse text-sm">
+                    <thead>
+                      <tr className="border-b border-slate-200 bg-slate-50/70 text-xs text-slate-500">
+                        <th className="py-3 px-4 font-medium">Code</th>
+                        <th className="py-3 px-4 font-medium">Client &amp; Route</th>
+                        <th className="py-3 px-4 font-medium">Cargo</th>
+                        <th className="py-3 px-4 font-medium text-right">Pieces</th>
+                        <th className="py-3 px-4 font-medium">Status</th>
+                        <th className="py-3 px-4 font-medium">Assigned Driver</th>
+                        <th className="py-3 px-4 font-medium text-right">Actions</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100">
+                      {paginatedShipments.map((s) => {
+                        const statusMeta = getStatusMeta(s.status);
+                        const needsClientCall =
+                          (s.status === 'delayed' || s.status === 'issue') && !s.client_notified_at;
 
-                      return (
-                        <tr key={s.id} className="hover:bg-slate-50/70">
-                          <td className="py-3 px-4 font-mono text-xs font-semibold text-slate-900 whitespace-nowrap tabular-nums">
-                            {s.tracking_code}
-                          </td>
-                          <td className="py-3 px-4 min-w-[200px]">
-                            <div className="font-medium text-slate-900">{s.client_name}</div>
-                            <div className="text-xs text-slate-500 truncate max-w-[260px]">
-                              {s.pickup_address} → {s.dropoff_address}
-                            </div>
-                          </td>
-                          <td className="py-3 px-4 text-slate-600 max-w-[200px] truncate">
-                            {s.cargo_description}
-                          </td>
-                          <td className="py-3 px-4 text-right font-mono text-xs text-slate-700 tabular-nums">
-                            {s.expected_pieces}
-                          </td>
-                          <td className="py-3 px-4 whitespace-nowrap">
-                            <span className={`text-xs ${statusMeta.className}`}>
-                              {statusMeta.label}
-                            </span>
-                            {s.delay_reason && s.status !== 'delivered' && (
-                              <div className="text-xs text-amber-700 truncate max-w-[180px]">
-                                {s.delay_reason}
+                        return (
+                          <tr key={s.id} className="hover:bg-slate-50/70">
+                            <td className="py-3 px-4 font-mono text-xs font-semibold text-slate-900 whitespace-nowrap tabular-nums">
+                              {s.tracking_code}
+                            </td>
+                            <td className="py-3 px-4 min-w-[200px]">
+                              <div className="font-medium text-slate-900">{s.client_name}</div>
+                              <div className="text-xs text-slate-500 truncate max-w-[260px]">
+                                {s.pickup_address} → {s.dropoff_address}
                               </div>
-                            )}
-                          </td>
-                          <td className="py-3 px-4 whitespace-nowrap">
-                            {s.status === 'delivered' ? (
-                              <span className="text-xs text-slate-700">
-                                {s.driver_name || 'Unassigned'}
+                            </td>
+                            <td className="py-3 px-4 text-slate-600 max-w-[200px] truncate">
+                              {s.cargo_description}
+                            </td>
+                            <td className="py-3 px-4 text-right font-mono text-xs text-slate-700 tabular-nums">
+                              {s.expected_pieces}
+                            </td>
+                            <td className="py-3 px-4 whitespace-nowrap">
+                              <span className={`text-xs ${statusMeta.className}`}>
+                                {statusMeta.label}
                               </span>
-                            ) : drivers.length > 0 ? (
-                              <div className="inline-flex items-center gap-1.5">
-                                <select
-                                  aria-label={`Assign driver for ${s.tracking_code}`}
-                                  value={s.driver_id ?? ''}
-                                  disabled={assigningId === s.id}
-                                  onChange={(e) => handleAssignDriver(s.id, e.target.value)}
-                                  className="h-8 rounded-md border border-slate-200 bg-white px-2 text-xs text-slate-800 disabled:opacity-60 focus:outline-none focus:ring-2 focus:ring-blue-600"
-                                >
-                                  <option value="">Unassigned</option>
-                                  {drivers
-                                    .filter((d) => d.is_active)
-                                    .map((d) => (
-                                      <option key={d.id} value={d.id}>
-                                        {d.full_name}
-                                      </option>
-                                    ))}
-                                </select>
-                                {(() => {
-                                  const assignedDriver = drivers.find((d) => d.id === s.driver_id);
-                                  const driverWaUrl = buildDriverJobWhatsAppUrl(
-                                    assignedDriver,
-                                    s,
-                                    BRAND.companyName
-                                  );
-                                  if (!driverWaUrl) return null;
-                                  return (
-                                    <a
-                                      href={driverWaUrl}
-                                      target="_blank"
-                                      rel="noopener noreferrer"
-                                      title={`WhatsApp job details to ${assignedDriver?.full_name}`}
-                                      aria-label={`WhatsApp job details to ${assignedDriver?.full_name}`}
-                                      className="h-8 w-8 rounded-md border border-slate-200 bg-white hover:bg-emerald-50 hover:border-emerald-300 text-emerald-700 inline-flex items-center justify-center shrink-0"
-                                    >
-                                      <Send className="w-3.5 h-3.5" />
-                                    </a>
-                                  );
-                                })()}
-                              </div>
-                            ) : (
-                              <span className="text-xs text-slate-600">
-                                {s.driver_name || 'Unassigned'}
-                              </span>
-                            )}
-                          </td>
-                          <td className="py-3 px-4 text-right whitespace-nowrap">
-                            <div className="inline-flex items-center gap-2">
-                              {needsClientCall ? (
-                                <button
-                                  type="button"
-                                  onClick={() => openNotifyModal(s, 'delay')}
-                                  className="h-8 px-2.5 rounded-md border border-amber-300 bg-amber-50 hover:bg-amber-100 text-amber-900 text-xs font-medium inline-flex items-center gap-1 cursor-pointer"
-                                >
-                                  <BellRing className="w-3.5 h-3.5" />
-                                  <span>Notify Client</span>
-                                </button>
-                              ) : s.status === 'delivered' ? (
-                                <button
-                                  type="button"
-                                  onClick={() => openNotifyModal(s, 'arrived')}
-                                  className="h-8 px-2.5 rounded-md border border-emerald-200 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 text-xs font-medium inline-flex items-center gap-1 cursor-pointer"
-                                >
-                                  <MessageSquare className="w-3.5 h-3.5" />
-                                  <span>Notify Arrival</span>
-                                </button>
-                              ) : (
-                                <button
-                                  type="button"
-                                  onClick={() => openNotifyModal(s)}
-                                  className="h-8 px-2.5 rounded-md border border-slate-200 bg-white hover:bg-emerald-50 hover:border-emerald-200 text-slate-700 hover:text-emerald-800 text-xs font-medium inline-flex items-center gap-1 cursor-pointer"
-                                >
-                                  <MessageSquare className="w-3.5 h-3.5" />
-                                  <span>Message Client</span>
-                                </button>
+                              {s.delay_reason && s.status !== 'delivered' && (
+                                <div className="text-xs text-amber-700 truncate max-w-[180px]">
+                                  {s.delay_reason}
+                                </div>
                               )}
-                              <button
-                                type="button"
-                                onClick={() => handleInspect(s)}
-                                className="h-8 px-2.5 rounded-md border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 text-xs font-medium inline-flex items-center gap-1 cursor-pointer"
-                              >
-                                <Eye className="w-3.5 h-3.5" />
-                                <span>Inspect</span>
-                              </button>
-                            </div>
-                          </td>
-                        </tr>
-                      );
-                    })}
-                  </tbody>
-                </table>
-              </div>
+                            </td>
+                            <td className="py-3 px-4 whitespace-nowrap">
+                              {s.status === 'delivered' ? (
+                                <span className="text-xs text-slate-700">
+                                  {s.driver_name || 'Unassigned'}
+                                </span>
+                              ) : drivers.length > 0 ? (
+                                <div className="inline-flex items-center gap-1.5">
+                                  <select
+                                    aria-label={`Assign driver for ${s.tracking_code}`}
+                                    value={s.driver_id ?? ''}
+                                    disabled={assigningId === s.id}
+                                    onChange={(e) => handleAssignDriver(s.id, e.target.value)}
+                                    className="h-8 rounded-md border border-slate-200 bg-white px-2 text-xs text-slate-800 disabled:opacity-60 focus:outline-none focus:ring-2 focus:ring-blue-600"
+                                  >
+                                    <option value="">Unassigned</option>
+                                    {drivers
+                                      .filter((d) => d.is_active)
+                                      .map((d) => (
+                                        <option key={d.id} value={d.id}>
+                                          {d.full_name}
+                                        </option>
+                                      ))}
+                                  </select>
+                                  {(() => {
+                                    const assignedDriver = drivers.find((d) => d.id === s.driver_id);
+                                    const driverWaUrl = buildDriverJobWhatsAppUrl(
+                                      assignedDriver,
+                                      s,
+                                      BRAND.companyName
+                                    );
+                                    if (!driverWaUrl) return null;
+                                    return (
+                                      <a
+                                        href={driverWaUrl}
+                                        target="_blank"
+                                        rel="noopener noreferrer"
+                                        title={`WhatsApp job details to ${assignedDriver?.full_name}`}
+                                        aria-label={`WhatsApp job details to ${assignedDriver?.full_name}`}
+                                        className="h-8 w-8 rounded-md border border-slate-200 bg-white hover:bg-emerald-50 hover:border-emerald-300 text-emerald-700 inline-flex items-center justify-center shrink-0"
+                                      >
+                                        <Send className="w-3.5 h-3.5" />
+                                      </a>
+                                    );
+                                  })()}
+                                </div>
+                              ) : (
+                                <span className="text-xs text-slate-600">
+                                  {s.driver_name || 'Unassigned'}
+                                </span>
+                              )}
+                            </td>
+                            <td className="py-3 px-4 text-right whitespace-nowrap">
+                              <div className="inline-flex items-center gap-2">
+                                {needsClientCall ? (
+                                  <button
+                                    type="button"
+                                    onClick={() => openNotifyModal(s, 'delay')}
+                                    className="h-8 px-2.5 rounded-md border border-amber-300 bg-amber-50 hover:bg-amber-100 text-amber-900 text-xs font-medium inline-flex items-center gap-1 cursor-pointer"
+                                  >
+                                    <BellRing className="w-3.5 h-3.5" />
+                                    <span>Notify Client</span>
+                                  </button>
+                                ) : s.status === 'delivered' ? (
+                                  <button
+                                    type="button"
+                                    onClick={() => openNotifyModal(s, 'arrived')}
+                                    className="h-8 px-2.5 rounded-md border border-emerald-200 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 text-xs font-medium inline-flex items-center gap-1 cursor-pointer"
+                                  >
+                                    <MessageSquare className="w-3.5 h-3.5" />
+                                    <span>Notify Arrival</span>
+                                  </button>
+                                ) : (
+                                  <button
+                                    type="button"
+                                    onClick={() => openNotifyModal(s)}
+                                    className="h-8 px-2.5 rounded-md border border-slate-200 bg-white hover:bg-emerald-50 hover:border-emerald-200 text-slate-700 hover:text-emerald-800 text-xs font-medium inline-flex items-center gap-1 cursor-pointer"
+                                  >
+                                    <MessageSquare className="w-3.5 h-3.5" />
+                                    <span>Message Client</span>
+                                  </button>
+                                )}
+                                <button
+                                  type="button"
+                                  onClick={() => handleInspect(s)}
+                                  className="h-8 px-2.5 rounded-md border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 text-xs font-medium inline-flex items-center gap-1 cursor-pointer"
+                                >
+                                  <Eye className="w-3.5 h-3.5" />
+                                  <span>Inspect</span>
+                                </button>
+                              </div>
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+                <div className="px-4 py-3 border-t border-slate-200 bg-slate-50/50 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs text-slate-600">
+                  <span className="tabular-nums">
+                    Showing {(safePage - 1) * SHIPMENTS_PAGE_SIZE + 1}–
+                    {Math.min(safePage * SHIPMENTS_PAGE_SIZE, filteredShipments.length)} of{' '}
+                    {filteredShipments.length} shipments
+                  </span>
+                  {totalPages > 1 && (
+                    <div className="inline-flex items-center gap-2">
+                      <button
+                        type="button"
+                        disabled={safePage <= 1}
+                        onClick={() => setCurrentPage((p) => Math.max(1, p - 1))}
+                        className="h-8 px-3 rounded-md border border-slate-200 bg-white hover:bg-slate-50 disabled:opacity-50 text-slate-700 font-medium cursor-pointer"
+                      >
+                        Previous
+                      </button>
+                      <span className="font-mono tabular-nums text-slate-700">
+                        Page {safePage} of {totalPages}
+                      </span>
+                      <button
+                        type="button"
+                        disabled={safePage >= totalPages}
+                        onClick={() => setCurrentPage((p) => Math.min(totalPages, p + 1))}
+                        className="h-8 px-3 rounded-md border border-slate-200 bg-white hover:bg-slate-50 disabled:opacity-50 text-slate-700 font-medium cursor-pointer"
+                      >
+                        Next
+                      </button>
+                    </div>
+                  )}
+                </div>
+              </>
             )}
           </section>
         )}
@@ -1405,6 +1478,100 @@ export default function AdminDashboard() {
           </div>
         </div>
       )}
+
+      {/* Share One-Time Driver Login Modal */}
+      {driverCredentials && (() => {
+        const credsText = buildDriverCredentialsMessage(
+          driverCredentials.fullName,
+          driverCredentials.phone,
+          driverCredentials.password,
+          BRAND.companyName
+        );
+        const credsWaUrl = buildWhatsAppUrl(driverCredentials.phone, credsText);
+        return (
+          <div className="fixed inset-0 z-[60] bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-4">
+            <div className="w-full max-w-md bg-white rounded-2xl border border-slate-200 p-6 space-y-4">
+              <div className="flex items-start justify-between gap-4">
+                <div>
+                  <h2 className="text-lg font-bold text-slate-900">Share Driver Login</h2>
+                  <p className="text-xs text-slate-500 mt-0.5">
+                    Send these credentials once to {driverCredentials.fullName} so they can sign in on their phone.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setDriverCredentials(null)}
+                  aria-label="Close"
+                  className="w-9 h-9 rounded-lg flex items-center justify-center text-slate-500 hover:bg-slate-100 cursor-pointer"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+
+              <div className="rounded-xl border border-slate-200 bg-slate-50 p-3.5 text-xs space-y-1.5">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-slate-500">Phone</span>
+                  <span className="font-mono font-semibold text-slate-900 tabular-nums">
+                    {driverCredentials.phone}
+                  </span>
+                </div>
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-slate-500">Password</span>
+                  <span className="font-mono font-semibold text-slate-900">
+                    {driverCredentials.password}
+                  </span>
+                </div>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2">
+                {credsWaUrl && (
+                  <a
+                    href={credsWaUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="h-9 px-3.5 rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap"
+                  >
+                    <MessageSquare className="w-3.5 h-3.5" />
+                    <span>Send via WhatsApp</span>
+                  </a>
+                )}
+                <button
+                  type="button"
+                  onClick={async () => {
+                    try {
+                      await navigator.clipboard.writeText(credsText);
+                      setCopiedCredentials(true);
+                      window.setTimeout(() => setCopiedCredentials(false), 2000);
+                    } catch {
+                      // Clipboard blocked in non-HTTPS contexts
+                    }
+                  }}
+                  className="h-9 px-3.5 rounded-lg border border-slate-200 bg-slate-50 hover:bg-slate-100 text-slate-700 text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
+                >
+                  {copiedCredentials ? (
+                    <>
+                      <Check className="w-3.5 h-3.5 text-emerald-700" />
+                      <span>Copied</span>
+                    </>
+                  ) : (
+                    <>
+                      <Copy className="w-3.5 h-3.5" />
+                      <span>Copy Login</span>
+                    </>
+                  )}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setDriverCredentials(null)}
+                  className="ml-auto h-9 px-4 rounded-lg bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold cursor-pointer"
+                >
+                  Done
+                </button>
+              </div>
+            </div>
+          </div>
+        );
+      })()}
 
       {/* Inspect Shipment Audit Drawer */}
       {selectedShipment && (
