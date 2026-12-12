@@ -811,10 +811,6 @@ export default function AdminDashboard() {
                   <tbody className="divide-y divide-slate-100">
                     {drivers.map((drv) => {
                       const portalUrl = buildDriverPortalUrl(drv.phone);
-                      const portalWaUrl = buildWhatsAppUrl(
-                        drv.phone,
-                        `Hi ${drv.full_name}, open your ${BRAND.companyName} driver portal here:\n${portalUrl}`
-                      );
                       return (
                         <tr key={drv.id} className="hover:bg-slate-50/60">
                           <td className="py-3 px-5 font-medium text-slate-900">{drv.full_name}</td>
@@ -859,17 +855,6 @@ export default function AdminDashboard() {
                                     </>
                                   )}
                                 </button>
-                              )}
-                              {portalWaUrl && (
-                                <a
-                                  href={portalWaUrl}
-                                  target="_blank"
-                                  rel="noopener noreferrer"
-                                  className="h-8 px-2.5 rounded-md border border-emerald-200 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 text-xs font-medium inline-flex items-center gap-1"
-                                >
-                                  <MessageSquare className="w-3.5 h-3.5" />
-                                  <span>Send Link</span>
-                                </a>
                               )}
                               {user?.role === 'admin' && (
                                 <>
