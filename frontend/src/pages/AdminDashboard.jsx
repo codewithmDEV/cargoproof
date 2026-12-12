@@ -766,7 +766,7 @@ export default function AdminDashboard() {
 
   const sectionTitle =
     section === 'shipments'
-      ? 'Dispatch Ledger'
+      ? 'Shipment Dispatch'
       : section === 'delays'
       ? 'Exception Queue'
       : 'Drivers & Fleet';
@@ -820,7 +820,7 @@ export default function AdminDashboard() {
                   : 'text-slate-600 dark:text-slate-400 hover:bg-slate-50 dark:hover:bg-slate-800/40 hover:text-slate-900 dark:hover:text-slate-200 font-medium'
               }`}
             >
-              <span>Dispatch Ledger</span>
+              <span>Shipments</span>
               <span className="font-mono text-[11px] tabular-nums text-slate-500 dark:text-slate-400">
                 {shipments.length}
               </span>
