@@ -9,7 +9,7 @@ function ProtectedRoute({ allowedRoles, children }) {
 
   if (loading) {
     return (
-      <div className="min-h-screen bg-slate-50 flex items-center justify-center text-sm text-slate-500">
+      <div className="min-h-screen bg-slate-50 dark:bg-[#090d16] flex items-center justify-center text-sm text-slate-500 dark:text-slate-400">
         Loading workspace...
       </div>
     );
@@ -23,14 +23,14 @@ function ProtectedRoute({ allowedRoles, children }) {
     return <Navigate to={user.role === 'driver' ? '/driver' : '/admin'} replace />;
   }
 
-  return children;
+  return <>{children}</>;
 }
 
 function HomeRedirect() {
   const { user, loading } = useAuth();
   if (loading) {
     return (
-      <div className="min-h-screen bg-slate-50 flex items-center justify-center text-sm text-slate-500">
+      <div className="min-h-screen bg-slate-50 dark:bg-[#090d16] flex items-center justify-center text-sm text-slate-500 dark:text-slate-400">
         Loading...
       </div>
     );
