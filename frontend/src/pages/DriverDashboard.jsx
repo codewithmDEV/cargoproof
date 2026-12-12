@@ -58,7 +58,7 @@ function getStatusDisplay(status) {
     case 'delivered':
       return { label: 'Delivered', colorClass: 'text-emerald-700 dark:text-emerald-400' };
     default:
-      return { label: status, colorClass: 'text-slate-600 dark:text-slate-400' };
+      return { label: status || 'Pending', colorClass: 'text-slate-600 dark:text-slate-400' };
   }
 }
 
@@ -235,7 +235,10 @@ export default function DriverDashboard() {
       if (issueStatus === 'delayed' && revisedEta) {
         payload.revised_eta = new Date(revisedEta).toISOString();
       }
-      const res = await api.put(`/shipments/${issueShipment.id}/status`, payload);
+      const res = await api.put(
+        `/shipments/${issueShipment.id}/status`,
+        payload
+      );
       setShipments((prev) =>
         prev.map((item) => (item.id === issueShipment.id ? res.data.shipment : item))
       );
@@ -293,10 +296,10 @@ export default function DriverDashboard() {
       await api.post(`/shipments/${proofShipment.id}/proof`, formData);
 
       if (proofType === 'delivery' && proofShipment.status !== 'delivered') {
-        const res = await api.put(`/shipments/${proofShipment.id}/status`, {
-          status: 'delivered',
-          note: 'Delivered with photo proof',
-        });
+        const res = await api.put(
+          `/shipments/${proofShipment.id}/status`,
+          { status: 'delivered', note: 'Delivered with photo proof' }
+        );
         setShipments((prev) =>
           prev.map((item) => (item.id === proofShipment.id ? res.data.shipment : item))
         );
@@ -319,15 +322,14 @@ export default function DriverDashboard() {
   };
 
   return (
-    <div className="min-h-screen bg-[#f6f8fb] dark:bg-[#090d16] text-slate-900 dark:text-slate-100 flex flex-col transition-colors">
-      <header className="sticky top-0 z-30 h-14 bg-white dark:bg-[#0f1623] border-b border-slate-200 dark:border-slate-800 px-4 lg:px-8 flex items-center justify-between gap-4">
+    <div className="min-h-screen bg-[#f4f6f9] dark:bg-[#070b12] text-slate-900 dark:text-slate-100 flex flex-col transition-colors">
+      {/* Compact Sticky App Bar */}
+      <header className="sticky top-0 z-30 h-14 bg-white dark:bg-[#0d131f] border-b border-slate-200 dark:border-slate-800 px-4 lg:px-8 flex items-center justify-between gap-4">
         <div className="flex items-center gap-2.5 min-w-0">
           <div className="w-8 h-8 rounded-lg bg-blue-700 dark:bg-blue-600 text-white flex items-center justify-center shrink-0">
             <Truck className="w-4 h-4" />
           </div>
-          <span className="font-bold text-slate-900 dark:text-slate-100 truncate">
-            {BRAND.productName}
-          </span>
+          <span className="font-bold text-slate-900 dark:text-slate-100 truncate">{BRAND.productName}</span>
         </div>
 
         <div className="flex items-center gap-2 shrink-0">
@@ -352,6 +354,7 @@ export default function DriverDashboard() {
       </header>
 
       <main className="w-full max-w-5xl mx-auto px-4 py-5 lg:px-8 lg:py-8 flex-1">
+        {/* Driver Identity & Segmented Switch */}
         <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 mb-6">
           <div>
             <p className="text-xs text-slate-500 dark:text-slate-400">
@@ -363,7 +366,7 @@ export default function DriverDashboard() {
             </h1>
           </div>
 
-          <div className="inline-flex items-center p-1 bg-slate-200/70 dark:bg-[#151e2e] rounded-xl self-start sm:self-auto">
+          <div className="inline-flex items-center p-1 bg-slate-200/70 dark:bg-[#131b2b] rounded-xl self-start sm:self-auto">
             <button
               type="button"
               onClick={() => setTab('active')}
@@ -395,7 +398,7 @@ export default function DriverDashboard() {
             <button
               type="button"
               onClick={() => void fetchShipments('refresh')}
-              className="px-3 py-1.5 rounded-lg bg-white dark:bg-[#151e2e] border border-red-200 dark:border-red-800 text-xs font-semibold text-red-700 dark:text-red-300 hover:bg-red-100 dark:hover:bg-red-900/40 whitespace-nowrap cursor-pointer"
+              className="px-3 py-1.5 rounded-lg bg-white dark:bg-[#131b2b] border border-red-200 dark:border-red-800 text-xs font-semibold text-red-700 dark:text-red-300 hover:bg-red-100 dark:hover:bg-red-900/40 whitespace-nowrap cursor-pointer"
             >
               Retry
             </button>
@@ -407,7 +410,7 @@ export default function DriverDashboard() {
             {[1, 2].map((n) => (
               <div
                 key={n}
-                className="bg-white dark:bg-[#0f1623] border border-slate-200 dark:border-slate-800 rounded-2xl p-5 space-y-4 animate-pulse"
+                className="bg-white dark:bg-[#0d131f] border border-slate-200 dark:border-slate-800 rounded-2xl p-5 space-y-4 animate-pulse"
               >
                 <div className="h-4 w-1/3 bg-slate-200 dark:bg-slate-800 rounded" />
                 <div className="h-5 w-2/3 bg-slate-200 dark:bg-slate-800 rounded" />
@@ -416,7 +419,7 @@ export default function DriverDashboard() {
             ))}
           </div>
         ) : visibleJobs.length === 0 ? (
-          <div className="bg-white dark:bg-[#0f1623] border border-slate-200 dark:border-slate-800 rounded-2xl p-8 text-center">
+          <div className="bg-white dark:bg-[#0d131f] border border-slate-200 dark:border-slate-800 rounded-2xl p-8 text-center">
             <Package className="w-8 h-8 text-slate-400 dark:text-slate-500 mx-auto mb-3" />
             <h2 className="text-base font-semibold text-slate-900 dark:text-slate-100">
               {tab === 'active' ? 'No active shipments assigned' : 'No completed deliveries yet'}
@@ -436,7 +439,7 @@ export default function DriverDashboard() {
               return (
                 <article
                   key={shipment.id}
-                  className="bg-white dark:bg-[#0f1623] border border-slate-200 dark:border-slate-800 rounded-2xl p-5 flex flex-col justify-between gap-4"
+                  className="bg-white dark:bg-[#0d131f] border border-slate-200 dark:border-slate-800 rounded-2xl p-5 flex flex-col justify-between gap-4"
                 >
                   <div>
                     <div className="flex items-center justify-between gap-2 text-xs">
@@ -476,9 +479,7 @@ export default function DriverDashboard() {
                       <div className="flex items-start gap-2.5">
                         <MapPin className="w-4 h-4 text-slate-400 dark:text-slate-500 mt-0.5 shrink-0" />
                         <div className="min-w-0">
-                          <span className="text-xs text-slate-500 dark:text-slate-400 block">
-                            Pickup
-                          </span>
+                          <span className="text-xs text-slate-500 dark:text-slate-400 block">Pickup</span>
                           <span className="text-slate-900 dark:text-slate-100 font-medium break-words">
                             {shipment.pickup_address}
                           </span>
@@ -487,9 +488,7 @@ export default function DriverDashboard() {
                       <div className="flex items-start gap-2.5">
                         <ArrowRight className="w-4 h-4 text-blue-700 dark:text-blue-400 mt-0.5 shrink-0" />
                         <div className="min-w-0">
-                          <span className="text-xs text-slate-500 dark:text-slate-400 block">
-                            Drop-off
-                          </span>
+                          <span className="text-xs text-slate-500 dark:text-slate-400 block">Drop-off</span>
                           <span className="text-slate-900 dark:text-slate-100 font-medium break-words">
                             {shipment.dropoff_address}
                           </span>
@@ -517,7 +516,7 @@ export default function DriverDashboard() {
                           type="button"
                           disabled={isBusy}
                           onClick={() => void handleStatusStep(shipment, 'picked_up')}
-                          className="w-full h-12 rounded-xl bg-blue-700 hover:bg-blue-800 dark:bg-blue-600 dark:hover:bg-blue-500 disabled:opacity-60 text-white text-sm font-semibold transition-colors cursor-pointer"
+                          className="w-full h-12 rounded-xl bg-blue-700 hover:bg-blue-800 disabled:opacity-60 text-white text-sm font-semibold transition-colors cursor-pointer"
                         >
                           {isBusy ? 'Updating...' : 'Confirm Pickup'}
                         </button>
@@ -528,7 +527,7 @@ export default function DriverDashboard() {
                           type="button"
                           disabled={isBusy}
                           onClick={() => void handleStatusStep(shipment, 'in_transit')}
-                          className="w-full h-12 rounded-xl bg-blue-700 hover:bg-blue-800 dark:bg-blue-600 dark:hover:bg-blue-500 disabled:opacity-60 text-white text-sm font-semibold transition-colors cursor-pointer"
+                          className="w-full h-12 rounded-xl bg-blue-700 hover:bg-blue-800 disabled:opacity-60 text-white text-sm font-semibold transition-colors cursor-pointer"
                         >
                           {isBusy ? 'Updating...' : 'Start Transit'}
                         </button>
@@ -562,7 +561,7 @@ export default function DriverDashboard() {
                                 : 'delivery'
                             )
                           }
-                          className="min-h-[44px] px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#151e2e] hover:bg-slate-50 dark:hover:bg-slate-800 disabled:opacity-60 text-slate-800 dark:text-slate-200 text-xs font-semibold flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
+                          className="min-h-[44px] px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#131b2b] hover:bg-slate-50 dark:hover:bg-slate-800 disabled:opacity-60 text-slate-800 dark:text-slate-200 text-xs font-semibold flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
                         >
                           <Camera className="w-4 h-4 text-slate-600 dark:text-slate-400" />
                           <span>Add Photo</span>
@@ -597,9 +596,10 @@ export default function DriverDashboard() {
         )}
       </main>
 
+      {/* Delay / Issue Bottom Sheet */}
       {issueShipment && (
         <div className="fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4">
-          <div className="w-full sm:max-w-md bg-white dark:bg-[#0f1623] rounded-t-3xl sm:rounded-2xl p-5 sm:p-6 border border-slate-200 dark:border-slate-800">
+          <div className="w-full sm:max-w-md bg-white dark:bg-[#0d131f] rounded-t-3xl sm:rounded-2xl p-5 sm:p-6 border border-slate-200 dark:border-slate-800">
             <div className="w-10 h-1 bg-slate-300 dark:bg-slate-700 rounded-full mx-auto mb-4 sm:hidden" />
             <div className="flex items-center justify-between mb-4">
               <div>
@@ -627,7 +627,7 @@ export default function DriverDashboard() {
             )}
 
             <form onSubmit={handleIssueSubmit} className="space-y-4">
-              <div className="grid grid-cols-2 gap-2 p-1 bg-slate-100 dark:bg-[#151e2e] rounded-xl">
+              <div className="grid grid-cols-2 gap-2 p-1 bg-slate-100 dark:bg-[#131b2b] rounded-xl">
                 <button
                   type="button"
                   onClick={() => setIssueStatus('delayed')}
@@ -665,7 +665,7 @@ export default function DriverDashboard() {
                       className={`px-3 py-2 rounded-lg text-xs font-medium border transition-colors cursor-pointer ${
                         issueNote === preset
                           ? 'bg-blue-50 dark:bg-blue-950/50 border-blue-600 text-blue-800 dark:text-blue-300'
-                          : 'bg-white dark:bg-[#151e2e] border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800'
+                          : 'bg-white dark:bg-[#131b2b] border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800'
                       }`}
                     >
                       {preset}
@@ -688,7 +688,7 @@ export default function DriverDashboard() {
                   value={issueNote}
                   onChange={(e) => setIssueNote(e.target.value)}
                   placeholder="Describe what happened and current location..."
-                  className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#151e2e] px-3 py-2.5 text-sm text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:outline-none focus:ring-2 focus:ring-blue-600"
+                  className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#131b2b] px-3 py-2.5 text-sm text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:outline-none focus:ring-2 focus:ring-blue-600"
                 />
               </div>
 
@@ -705,7 +705,7 @@ export default function DriverDashboard() {
                     type="datetime-local"
                     value={revisedEta}
                     onChange={(e) => setRevisedEta(e.target.value)}
-                    className="w-full h-11 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#151e2e] px-3 text-sm text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-blue-600"
+                    className="w-full h-11 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#131b2b] px-3 text-sm text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-blue-600"
                   />
                 </div>
               )}
@@ -722,9 +722,10 @@ export default function DriverDashboard() {
         </div>
       )}
 
+      {/* Photo Proof Upload Bottom Sheet */}
       {proofShipment && (
         <div className="fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4">
-          <div className="w-full sm:max-w-md bg-white dark:bg-[#0f1623] rounded-t-3xl sm:rounded-2xl p-5 sm:p-6 border border-slate-200 dark:border-slate-800 max-h-[90vh] overflow-y-auto">
+          <div className="w-full sm:max-w-md bg-white dark:bg-[#0d131f] rounded-t-3xl sm:rounded-2xl p-5 sm:p-6 border border-slate-200 dark:border-slate-800 max-h-[90vh] overflow-y-auto">
             <div className="w-10 h-1 bg-slate-300 dark:bg-slate-700 rounded-full mx-auto mb-4 sm:hidden" />
             <div className="flex items-center justify-between mb-4">
               <div>
@@ -752,7 +753,7 @@ export default function DriverDashboard() {
             )}
 
             <form onSubmit={handleProofSubmit} className="space-y-4">
-              <div className="grid grid-cols-3 gap-1.5 p-1 bg-slate-100 dark:bg-[#151e2e] rounded-xl">
+              <div className="grid grid-cols-3 gap-1.5 p-1 bg-slate-100 dark:bg-[#131b2b] rounded-xl">
                 {['pickup', 'delivery', 'issue'].map((type) => (
                   <button
                     key={type}
@@ -771,7 +772,7 @@ export default function DriverDashboard() {
 
               <div className="space-y-2.5">
                 {proofFile && proofPreviewUrl ? (
-                  <div className="border border-slate-200 dark:border-slate-800 rounded-xl overflow-hidden bg-slate-50 dark:bg-[#151e2e]">
+                  <div className="border border-slate-200 dark:border-slate-800 rounded-xl overflow-hidden bg-slate-50 dark:bg-[#131b2b]">
                     <button
                       type="button"
                       onClick={() => {
@@ -834,7 +835,7 @@ export default function DriverDashboard() {
 
                   <label
                     htmlFor="proof-gallery"
-                    className="min-h-[52px] flex items-center justify-center gap-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#151e2e] hover:bg-slate-50 dark:hover:bg-slate-800 px-3 py-2.5 text-xs font-semibold text-slate-800 dark:text-slate-200 cursor-pointer transition-colors"
+                    className="min-h-[52px] flex items-center justify-center gap-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#131b2b] hover:bg-slate-50 dark:hover:bg-slate-800 px-3 py-2.5 text-xs font-semibold text-slate-800 dark:text-slate-200 cursor-pointer transition-colors"
                   >
                     <ImageIcon className="w-4 h-4 text-slate-600 dark:text-slate-400 shrink-0" />
                     <span>{proofFile ? 'Replace File' : 'Choose Gallery'}</span>
@@ -866,7 +867,7 @@ export default function DriverDashboard() {
                     min={0}
                     value={actualPieces}
                     onChange={(e) => setActualPieces(e.target.value)}
-                    className="w-full h-11 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#151e2e] px-3 text-sm text-slate-900 dark:text-slate-100 tabular-nums focus:outline-none focus:ring-2 focus:ring-blue-600"
+                    className="w-full h-11 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#131b2b] px-3 text-sm text-slate-900 dark:text-slate-100 tabular-nums focus:outline-none focus:ring-2 focus:ring-blue-600"
                   />
                 </div>
                 <div>
@@ -882,7 +883,7 @@ export default function DriverDashboard() {
                     value={recipientName}
                     onChange={(e) => setRecipientName(e.target.value)}
                     placeholder="Signed / received by"
-                    className="w-full h-11 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#151e2e] px-3 text-sm text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:outline-none focus:ring-2 focus:ring-blue-600"
+                    className="w-full h-11 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#131b2b] px-3 text-sm text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:outline-none focus:ring-2 focus:ring-blue-600"
                   />
                 </div>
               </div>
@@ -900,7 +901,7 @@ export default function DriverDashboard() {
                   value={proofNotes}
                   onChange={(e) => setProofNotes(e.target.value)}
                   placeholder="Any shortage, damage, or drop-off note"
-                  className="w-full h-11 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#151e2e] px-3 text-sm text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:outline-none focus:ring-2 focus:ring-blue-600"
+                  className="w-full h-11 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#131b2b] px-3 text-sm text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:outline-none focus:ring-2 focus:ring-blue-600"
                 />
               </div>
 
@@ -920,6 +921,7 @@ export default function DriverDashboard() {
         </div>
       )}
 
+      {/* Pre-Upload Photo / Receipt Zoom Modal */}
       {zoomPreviewOpen && proofPreviewUrl && (
         <div
           onClick={() => setZoomPreviewOpen(false)}
@@ -927,9 +929,9 @@ export default function DriverDashboard() {
         >
           <div
             onClick={(e) => e.stopPropagation()}
-            className="h-14 px-4 bg-white dark:bg-[#0f1623] border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-3 shrink-0"
+            className="h-14 px-4 bg-white dark:bg-[#0d131f] border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-3 shrink-0"
           >
-            <div className="inline-flex items-center gap-1 p-0.5 bg-slate-100 dark:bg-[#151e2e] rounded-lg">
+            <div className="inline-flex items-center gap-1 p-0.5 bg-slate-100 dark:bg-[#131b2b] rounded-lg">
               <button
                 type="button"
                 aria-label="Zoom out"
