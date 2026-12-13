@@ -977,17 +977,17 @@ export default function AdminDashboard() {
         <div className="px-1.5 py-1 flex items-center justify-between gap-2">
           <div className="flex items-center gap-2.5 min-w-0">
             <div className="w-7 h-7 rounded-md bg-slate-900 dark:bg-slate-800 text-white text-[11px] font-semibold flex items-center justify-center shrink-0">
-              {getInitials(user?.full_name)}
+              {isAdmin ? 'AD' : getInitials(user?.full_name)}
             </div>
             <div className="min-w-0 leading-tight">
               <p className="text-xs font-semibold text-slate-900 dark:text-slate-100 truncate">
-                {user?.full_name || 'Operations'}
+                {isAdmin ? 'Admin' : user?.full_name || 'Dispatcher'}
               </p>
               <p className="text-[11px] text-slate-500 dark:text-slate-400 flex items-center gap-1 truncate mt-0.5">
                 {isAdmin && (
                   <ShieldCheck className="w-3 h-3 text-blue-700 dark:text-blue-400 shrink-0" />
                 )}
-                <span>{isAdmin ? 'Admin · All access' : 'Dispatcher'}</span>
+                <span>{isAdmin ? 'All access' : 'Dispatcher'}</span>
               </p>
             </div>
           </div>
