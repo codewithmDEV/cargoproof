@@ -10,13 +10,14 @@
 @layer base {
   body {
     font-family: var(--font-sans);
-    background-color: #f6f8fb;
+    background-color: #f4f6f9;
     color: #0f172a;
     -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
   }
 
   .dark body {
-    background-color: #090d16;
+    background-color: #070b12;
     color: #f1f5f9;
   }
 

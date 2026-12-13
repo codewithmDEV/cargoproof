@@ -1,3 +1,4 @@
+import { useEffect } from 'react';
 import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
 import { AuthProvider, useAuth } from './context/AuthContext';
 import Login from './pages/Login';
@@ -9,7 +10,7 @@ function ProtectedRoute({ allowedRoles, children }) {
 
   if (loading) {
     return (
-      <div className="min-h-screen bg-slate-50 dark:bg-[#090d16] flex items-center justify-center text-sm text-slate-500 dark:text-slate-400">
+      <div className="min-h-screen bg-[#f4f6f9] dark:bg-[#070b12] flex items-center justify-center text-sm text-slate-500 dark:text-slate-400">
         Loading workspace...
       </div>
     );
@@ -30,7 +31,7 @@ function HomeRedirect() {
   const { user, loading } = useAuth();
   if (loading) {
     return (
-      <div className="min-h-screen bg-slate-50 dark:bg-[#090d16] flex items-center justify-center text-sm text-slate-500 dark:text-slate-400">
+      <div className="min-h-screen bg-[#f4f6f9] dark:bg-[#070b12] flex items-center justify-center text-sm text-slate-500 dark:text-slate-400">
         Loading...
       </div>
     );
@@ -40,6 +41,15 @@ function HomeRedirect() {
 }
 
 export default function App() {
+  useEffect(() => {
+    try {
+      const saved = localStorage.getItem('cargoproof_theme');
+      document.documentElement.classList.toggle('dark', saved === 'dark');
+    } catch {
+      // Ignore storage access errors
+    }
+  }, []);
+
   return (
     <AuthProvider>
       <BrowserRouter>
