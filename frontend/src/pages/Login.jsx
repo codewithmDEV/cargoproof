@@ -1,6 +1,6 @@
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import { Navigate, useNavigate, useSearchParams } from 'react-router-dom';
-import { ArrowRight, Eye, EyeOff, Lock, Moon, Phone, ShieldCheck, Sun, Truck } from 'lucide-react';
+import { ArrowRight, Eye, EyeOff, Lock, Phone, ShieldCheck, Truck } from 'lucide-react';
 import axios from 'axios';
 import { BRAND } from '../config/brand';
 import { useAuth } from '../context/AuthContext';
@@ -15,22 +15,6 @@ export default function Login() {
   const [showPassword, setShowPassword] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
-  const [isDark, setIsDark] = useState(() => {
-    try {
-      return localStorage.getItem('cargoproof_theme') === 'dark';
-    } catch {
-      return false;
-    }
-  });
-
-  useEffect(() => {
-    document.documentElement.classList.toggle('dark', isDark);
-    try {
-      localStorage.setItem('cargoproof_theme', isDark ? 'dark' : 'light');
-    } catch {
-      // Ignore storage write errors
-    }
-  }, [isDark]);
 
   if (!loading && user) {
     return <Navigate to={user.role === 'driver' ? '/driver' : '/admin'} replace />;
@@ -76,20 +60,9 @@ export default function Login() {
             {BRAND.productName}
           </span>
         </div>
-        <div className="flex items-center gap-3">
-          <span className="hidden sm:inline text-xs font-medium text-slate-500 dark:text-slate-400 whitespace-nowrap">
-            {BRAND.companyName} Workspace
-          </span>
-          <button
-            type="button"
-            onClick={() => setIsDark((prev) => !prev)}
-            aria-label={isDark ? 'Switch to light mode' : 'Switch to dark mode'}
-            className="h-8 px-2.5 rounded-md border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0d131f] text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800/60 text-xs font-medium inline-flex items-center gap-1.5 transition-colors cursor-pointer"
-          >
-            {isDark ? <Sun className="w-3.5 h-3.5" /> : <Moon className="w-3.5 h-3.5" />}
-            <span>{isDark ? 'Light' : 'Dark'}</span>
-          </button>
-        </div>
+        <span className="hidden sm:inline text-xs font-medium text-slate-500 dark:text-slate-400 whitespace-nowrap">
+          {BRAND.companyName} Workspace
+        </span>
       </header>
 
       <main className="w-full max-w-5xl mx-auto my-auto py-8 grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-12 items-center">
