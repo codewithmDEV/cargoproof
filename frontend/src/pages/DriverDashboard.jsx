@@ -787,7 +787,7 @@ export default function DriverDashboard() {
                         alt="Selected proof preview"
                         className="w-full h-full object-contain"
                       />
-                      <span className="absolute right-2 bottom-2 px-2 py-1 rounded-lg bg-slate-900/80 text-white text-[11px] font-medium inline-flex items-center gap-1">
+                      <span className="absolute right-2 bottom-2 px-2 py-1 rounded-lg bg-slate-900/80 text-white text-xs font-medium inline-flex items-center gap-1">
                         <ZoomIn className="w-3.5 h-3.5" />
                         <span>Tap to zoom</span>
                       </span>
