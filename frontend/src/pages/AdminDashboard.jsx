@@ -11,7 +11,6 @@ import {
   FileSpreadsheet,
   Image as ImageIcon,
   KeyRound,
-  Link2,
   LogOut,
   Menu,
   MessageSquare,
@@ -245,8 +244,7 @@ export default function AdminDashboard() {
   const [togglingDriverId, setTogglingDriverId] = useState(null);
   const [driverCredentials, setDriverCredentials] = useState(null);
   const [copiedCredentials, setCopiedCredentials] = useState(false);
-  const [copiedLinkDriverId, setCopiedLinkDriverId] = useState(null);
-  const [selectedShipment, setSelectedShipment] = useState(null);
+    const [selectedShipment, setSelectedShipment] = useState(null);
   const [detailLoading, setDetailLoading] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [deleting, setDeleting] = useState(false);
@@ -832,7 +830,7 @@ export default function AdminDashboard() {
 <div>
 <h1 className="text-xl font-bold tracking-[-0.02em] text-slate-900 dark:text-slate-100 text-balance">{sectionTitle}</h1>
 <p className="text-xs sm:text-[13px] text-slate-500 dark:text-slate-400 mt-0.5">
-{section === "shipments" ? "Assign drivers, verify pickup & delivery proof photos, and update clients on shipment status." : section === "delays" ? "Active delays and route exceptions requiring client notification." : "Fleet driver directory, portal links, shipment allocation, and account access."}
+{section === "shipments" ? "Assign drivers, verify pickup & delivery proof photos, and update clients on shipment status." : section === "delays" ? "Active delays and route exceptions requiring client notification." : "Fleet driver directory, shipment allocation, and account access."}
 </p>
 </div>
 </div>
@@ -918,7 +916,6 @@ export default function AdminDashboard() {
 </thead>
 <tbody className="divide-y divide-slate-100 dark:divide-slate-800/80">
 {drivers.map((drv) => {
-  const portalUrl = buildDriverPortalUrl(drv.phone);
   const loads = driverLoadMap[drv.id] || { active: 0, delivered: 0 };
   return <tr key={drv.id} className="hover:bg-slate-50/70 dark:hover:bg-slate-800/35 transition-colors">
 <td className="py-3 px-5 font-semibold text-slate-900 dark:text-slate-100">{drv.full_name}</td>
@@ -930,9 +927,7 @@ export default function AdminDashboard() {
 </td>
 <td className="py-3 px-5 text-right whitespace-nowrap">
 <div className="inline-flex items-center gap-1.5">
-{portalUrl && <button type="button" onClick={async () => { try { await navigator.clipboard.writeText(portalUrl); setCopiedLinkDriverId(drv.id); window.setTimeout(() => setCopiedLinkDriverId(null), 2e3); } catch {} }} className="h-7 px-2.5 rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#131b2b] hover:bg-slate-50 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200 font-medium inline-flex items-center gap-1 cursor-pointer">
-{copiedLinkDriverId === drv.id ? <><Check className="w-3 h-3 text-emerald-700 dark:text-emerald-400" /><span>Copied</span></> : <><Link2 className="w-3 h-3" /><span>Copy Link</span></>}
-</button>}
+
 {isAdmin && <>
 <button type="button" onClick={() => { setResetTarget(drv); setResetPasswordValue(""); setResetError(""); }} className="h-7 px-2.5 rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#131b2b] hover:bg-slate-50 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200 font-medium inline-flex items-center gap-1 cursor-pointer">
 <KeyRound className="w-3 h-3" />
